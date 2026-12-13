@@ -8,7 +8,7 @@ import streamlit as st
 # Streamlit Secrets에서 환경변수 로드 (없을 경우 기본값 사용)
 APP_ACCESS_PASSWORD = st.secrets.get("APP_ACCESS_PASSWORD", "crackers1234")
 DELETE_PASSWORD = st.secrets.get("DELETE_PASSWORD", "crackers9999")
-WEB_APP_URL = st.secrets.get("WEB_APP_URL", "https://script.google.com/macros/s/AKfycbwldxYuyHgZyPX0zw3P_shI58Nwva62geje1NTlIMzID3GnGVxQgCb9PE0_cKz758U/exec")
+WEB_APP_URL = st.secrets.get("WEB_APP_URL", "https://script.google.com/macros/s/AKfycbzVOCyVgaZyqaWepg837a242YZ90rY8TszS-WWzIjl8vnudsW2bpBzLKfbCilsEJrlb/exec")
 
 # 시스템 전용 시트 목록 (머신 시트 자동 분류 시 제외)
 SYSTEM_SHEETS = {
@@ -83,7 +83,7 @@ def get_machine_list(sheets_data: dict) -> list:
 
 
 def sheet_to_df(sheets_data: dict, sheet_name: str) -> pd.DataFrame:
-    """2차원 리스트 형태의 시트 데이터를 안전하게 DataFrame으로 변환합니다."""
+    """2차원 리스트 시트 데이터를 실제 시트 행 번호(_row_num) 포함 DataFrame으로 변환합니다."""
     if not isinstance(sheets_data, dict):
         return pd.DataFrame()
 
@@ -91,13 +91,24 @@ def sheet_to_df(sheets_data: dict, sheet_name: str) -> pd.DataFrame:
     if not raw_rows or len(raw_rows) < 2:
         return pd.DataFrame()
 
-    headers = [str(h).strip() for h in raw_rows[0]]
-    if not any(headers):
+    raw_headers = [str(h).strip() for h in raw_rows[0]]
+    if not any(raw_headers):
         return pd.DataFrame()
+
+    headers = []
+    seen = {}
+    for idx, h in enumerate(raw_headers):
+        base = h if h else f"col_{idx + 1}"
+        if base in seen:
+            seen[base] += 1
+            headers.append(f"{base}_{seen[base]}")
+        else:
+            seen[base] = 1
+            headers.append(base)
 
     num_cols = len(headers)
     normalized_rows = []
-    for r in raw_rows[1:]:
+    for sheet_row_idx, r in enumerate(raw_rows[1:], start=2):
         row_list = list(r) if isinstance(r, (list, tuple)) else [r]
         if not any(str(cell).strip() for cell in row_list):
             continue
@@ -105,12 +116,14 @@ def sheet_to_df(sheets_data: dict, sheet_name: str) -> pd.DataFrame:
             row_list.extend([""] * (num_cols - len(row_list)))
         elif len(row_list) > num_cols:
             row_list = row_list[:num_cols]
+        row_list.append(sheet_row_idx)
         normalized_rows.append(row_list)
 
+    full_cols = headers + ["_row_num"]
     if not normalized_rows:
-        return pd.DataFrame(columns=headers)
+        return pd.DataFrame(columns=full_cols)
 
-    return pd.DataFrame(normalized_rows, columns=headers)
+    return pd.DataFrame(normalized_rows, columns=full_cols)
 
 
 def post_to_sheets(web_app_url: str, payload: dict):
