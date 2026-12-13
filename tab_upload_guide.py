@@ -1,0 +1,326 @@
+from datetime import datetime
+import pandas as pd
+import streamlit as st
+
+from alog_parser import (
+    build_timeseries_csv,
+    normalize_trigger_token,
+    parse_pattern_to_steps,
+    parse_uploaded_alog,
+    safe_float,
+)
+from config_and_sheets import post_to_sheets, sheet_to_df
+from ui_brand import render_filename_rule_box
+
+
+def render_upload_tab(
+    web_app_url: str,
+    sheets_data: dict,
+    machine_tabs: list,
+    df_presets: pd.DataFrame,
+    on_data_changed,
+):
+    st.markdown("#### 로스팅 기록 파일 업로드")
+    render_filename_rule_box()
+
+    preset_lookup = {}
+    if not df_presets.empty:
+        for _, pr in df_presets.iterrows():
+            key = (str(pr.get("원두", "")).strip(), str(pr.get("중량", "")).strip().lower())
+            preset_lookup[key] = str(pr.get("화력/댐퍼 패턴", "")).strip()
+
+    with st.expander("🔥 프로밧 원두·중량별 기본 화력 프리셋 관리 (클릭해서 열기)"):
+        st.caption(
+            "화력 조절 횟수(1~8회)를 고르면 딱 그만큼만 칸이 생깁니다. 시간(`MM:SS`) 또는 온도(`199`) 기준과 화력 값만 입력하세요.\n"
+            "기존 프리셋을 고치려면 아래에서 먼저 불러온 뒤 바뀐 칸만 수정해서 저장하면 됩니다."
+        )
+        if not df_presets.empty:
+            show_p_cols = [c for c in ["원두", "중량", "화력/댐퍼 패턴", "수정시각"] if c in df_presets.columns]
+            st.dataframe(df_presets[show_p_cols], use_container_width=True, hide_index=True)
+
+        preset_labels = ["새로 입력"]
+        preset_map = {}
+        if not df_presets.empty:
+            for _, pr in df_presets.iterrows():
+                lbl = f"{pr.get('원두', '')} ({pr.get('중량', '')}) · {pr.get('화력/댐퍼 패턴', '')}"
+                preset_labels.append(lbl)
+                preset_map[lbl] = pr
+
+        selected_preset_lbl = st.selectbox("기존 프리셋 불러오기 (선택)", preset_labels, key="load_preset_sel")
+        loaded_pr = preset_map.get(selected_preset_lbl)
+        loaded_steps = parse_pattern_to_steps(loaded_pr.get("화력/댐퍼 패턴", "")) if loaded_pr is not None else []
+
+        default_bean = str(loaded_pr.get("원두", "")) if loaded_pr is not None else ""
+        default_weight = str(loaded_pr.get("중량", "")) if loaded_pr is not None else ""
+        default_cnt = max(1, min(8, len(loaded_steps))) if loaded_steps else 3
+
+        step_count = st.selectbox(
+            "화력 조절 횟수 선택 (필요한 만큼만 표시)",
+            list(range(1, 9)),
+            index=default_cnt - 1,
+            key="preset_step_count",
+        )
+
+        with st.form("probat_preset_form", clear_on_submit=False):
+            pc1, pc2 = st.columns(2)
+            with pc1:
+                p_bean = st.text_input("원두명", value=default_bean, placeholder="예: 리허설")
+            with pc2:
+                p_weight = st.text_input("중량", value=default_weight, placeholder="예: 12kg")
+
+            collected_parts = []
+            for s_i in range(step_count):
+                init_kind = (
+                    loaded_steps[s_i][0]
+                    if s_i < len(loaded_steps)
+                    else ("온도(°C)" if s_i == step_count - 1 and step_count >= 2 else "시간(분:초)")
+                )
+                init_trig = loaded_steps[s_i][1] if s_i < len(loaded_steps) else ""
+                init_fire = loaded_steps[s_i][2] if s_i < len(loaded_steps) else ""
+
+                sc1, sc2, sc3 = st.columns([1.4, 1.8, 1.4])
+                with sc1:
+                    k_val = st.selectbox(
+                        f"조작 #{s_i + 1} 기준",
+                        ["시간(분:초)", "온도(°C)"],
+                        index=0 if init_kind == "시간(분:초)" else 1,
+                        key=f"ps_kind_{s_i}_{selected_preset_lbl}",
+                    )
+                with sc2:
+                    t_val = st.text_input(
+                        f"기준 값 #{s_i + 1}",
+                        value=init_trig,
+                        placeholder="예: 01:40 또는 199",
+                        key=f"ps_trig_{s_i}_{selected_preset_lbl}",
+                    )
+                with sc3:
+                    f_val = st.text_input(
+                        f"화력 #{s_i + 1}",
+                        value=init_fire,
+                        placeholder="예: 100 또는 0",
+                        key=f"ps_fire_{s_i}_{selected_preset_lbl}",
+                    )
+
+                norm_t = normalize_trigger_token(k_val, t_val)
+                if norm_t and str(f_val).strip() != "":
+                    collected_parts.append(f"{norm_t} 화력 {safe_float(f_val):g}")
+
+            if st.form_submit_button("💾 프리셋 저장 / 업데이트", type="primary"):
+                built_pattern = ", ".join(collected_parts)
+                if not p_bean.strip() or not p_weight.strip() or not built_pattern:
+                    st.warning("원두명, 중량, 그리고 1개 이상의 유효한 기준 값과 화력을 입력해 주세요.")
+                else:
+                    post_to_sheets(
+                        web_app_url,
+                        {
+                            "action": "save_preset",
+                            "bean": p_bean.strip(),
+                            "weight": p_weight.strip().lower(),
+                            "pattern": built_pattern,
+                            "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M"),
+                        },
+                    )
+                    st.success(f"✅ `{p_bean.strip()} {p_weight.strip()}` 프리셋 저장 완료: `{built_pattern}`")
+                    on_data_changed()
+
+    col1, col2 = st.columns(2)
+    with col1:
+        env_temp = st.number_input("실내 온도 (°C)", min_value=-10.0, max_value=50.0, value=21.0, step=0.5)
+    with col2:
+        env_humid = st.number_input("실내 습도 (%)", min_value=0.0, max_value=100.0, value=55.0, step=1.0)
+
+    upload_memo = st.text_input("업로드 메모 (선택)", value="")
+    uploaded_files = st.file_uploader(
+        "로스팅 기록 파일(.alog)을 여러 개 끌어다 놓으세요 (프로밧/칼레이도 섞어 올려도 됩니다)",
+        accept_multiple_files=True,
+    )
+
+    if not uploaded_files:
+        return
+
+    parsed_list = []
+    for uf in uploaded_files:
+        raw_bytes = uf.getvalue()
+        item = parse_uploaded_alog(uf.name, raw_bytes)
+        if item:
+            default_pat = ""
+            if item["machine"] == "프로밧_12kg":
+                default_pat = preset_lookup.get((item["bean_name"], item["weight"].lower()), "")
+            item["preset_pattern"] = default_pat
+            item["raw_alog_text"] = raw_bytes.decode("utf-8", errors="ignore")
+            parsed_list.append(item)
+        else:
+            st.warning(f"지원하지 않는 파일 형식 건너뜀: {uf.name}")
+
+    if not parsed_list:
+        return
+
+    st.markdown("#### 📋 업로드 미리보기 (자동 인식 확인 · 같은 날 같은 원두는 원두명을 동일하게 맞춰주세요)")
+    preview_df = pd.DataFrame([
+        {
+            "파일명": p["filename"],
+            "머신": p["machine"],
+            "원두": p["bean_name"],
+            "중량": p["weight"],
+            "배치순번": p["batch_num"],
+            "투입 BT(°C)": p["charge_bt"],
+            "투입 AT(°C)": p["charge_at"],
+            "프로밧 화력 패턴(수정가능)": p["preset_pattern"],
+        }
+        for p in parsed_list
+    ])
+
+    edited_df = st.data_editor(
+        preview_df,
+        use_container_width=True,
+        hide_index=True,
+        column_config={
+            "머신": st.column_config.SelectboxColumn("머신 (수정 가능)", options=machine_tabs, required=True),
+            "파일명": st.column_config.TextColumn(disabled=True),
+            "투입 BT(°C)": st.column_config.NumberColumn(disabled=True),
+            "투입 AT(°C)": st.column_config.NumberColumn(disabled=True),
+        },
+        key="upload_preview_editor",
+    )
+
+    if st.button("🚀 수치화 · 원본(.alog)/시계열 CSV 보관 및 구글 시트 저장", type="primary"):
+        grouped_by_machine = {}
+        for idx, p in enumerate(parsed_list):
+            row_edit = edited_df.iloc[idx]
+            p["machine"] = str(row_edit["머신"])
+            p["bean_name"] = str(row_edit["원두"]).strip()
+            p["weight"] = str(row_edit["중량"]).strip()
+            p["batch_num"] = str(row_edit["배치순번"]).strip()
+            p["preset_pattern"] = str(row_edit["프로밧 화력 패턴(수정가능)"]).strip()
+            grouped_by_machine.setdefault(p["machine"], []).append(p)
+
+        any_saved = False
+        with st.spinner("원본 .alog 및 시계열 CSV 드라이브 보관 · 구글 시트 저장 중..."):
+            for machine_name, items in grouped_by_machine.items():
+                items.sort(key=lambda x: x["charge_epoch"] or 0.0)
+                prev_drop_bt = ""
+                prev_date = ""
+
+                rows_to_send = []
+                csv_files_to_send = []
+                alog_files_to_send = []
+                for i, item in enumerate(items):
+                    linked_prev_drop_bt = prev_drop_bt if (prev_date == item["roast_date"] and prev_drop_bt != "") else ""
+                    batch_num_val = item["batch_num"] if item["batch_num"] else f"{i + 1}번"
+
+                    ctrl_summary_val = item["ctrl_summary"]
+                    if not ctrl_summary_val and item["preset_pattern"]:
+                        ctrl_summary_val = f"프리셋: {item['preset_pattern']}"
+
+                    rows_to_send.append([
+                        item["filename"], item["roast_date"], item["bean_name"],
+                        item["weight"], batch_num_val, item["title"],
+                        item["charge_bt"], item["charge_at"], item["tp_time"], item["tp_bt"],
+                        item["fc_time"], item["fc_bt"], item["pre1c_pct"], item["pre1c_rise"],
+                        item["drop_time"], item["drop_bt"], item["dev_time"], item["dtr_pct"],
+                        item["dev_rise"], item["ror_tp_to_fc"], item["ror_dev"],
+                        env_temp, env_humid, linked_prev_drop_bt, "",
+                        item["burner_react"], item["air_react"], item["drum_react"],
+                        ctrl_summary_val, upload_memo, "", "",
+                    ])
+
+                    csv_text = build_timeseries_csv(item["raw_data"], item["preset_pattern"])
+                    safe_base = "".join(ch if ch not in '\\/:*?"<>|' else "_" for ch in item["filename"].replace(".alog", ""))
+                    csv_name = f"{item['roast_date']}_{machine_name}_{safe_base}.csv"
+                    csv_files_to_send.append({"name": csv_name, "content": csv_text})
+
+                    alog_name = f"{item['roast_date']}_{machine_name}_{safe_base}.alog"
+                    alog_files_to_send.append({"name": alog_name, "content": item["raw_alog_text"]})
+
+                    prev_drop_bt = item["drop_bt"]
+                    prev_date = item["roast_date"]
+
+                res = post_to_sheets(
+                    web_app_url,
+                    {
+                        "action": "add_roast",
+                        "sheet_name": machine_name,
+                        "rows": rows_to_send,
+                        "csv_files": csv_files_to_send,
+                        "alog_files": alog_files_to_send,
+                    },
+                )
+                if res.get("added", 0) > 0:
+                    any_saved = True
+                st.success(
+                    f"✅ **[{machine_name}]** 저장 완료 — "
+                    f"신규 추가: {res.get('added', 0)}건 / 중복 건너뜀: {res.get('skipped', 0)}건"
+                )
+        if any_saved:
+            on_data_changed()
+
+
+def render_guide_tab(
+    sheets_data: dict,
+    machine_tabs: list,
+    df_tasting: pd.DataFrame,
+    df_notes: pd.DataFrame,
+):
+    st.subheader("오늘 환경·배치 순번 기반 레퍼런스 추천 (투입 BT·AT 기준)")
+    c1, c2, c3, c4, c5 = st.columns(5)
+    with c1:
+        g_machine = st.selectbox("머신", machine_tabs, index=0, key="g_machine")
+    df_gm = sheet_to_df(sheets_data, g_machine)
+    bean_opts = sorted(df_gm["원두"].dropna().unique().tolist()) if not df_gm.empty and "원두" in df_gm.columns else []
+
+    with c2:
+        g_bean = st.selectbox("원두", bean_opts if bean_opts else ["데이터 없음"], key="g_bean")
+    with c3:
+        g_temp = st.number_input("오늘 실내온도(°C)", value=21.0, step=0.5, key="g_temp")
+    with c4:
+        g_humid = st.number_input("오늘 실내습도(%)", value=55.0, step=1.0, key="g_humid")
+    with c5:
+        g_batch = st.selectbox("예정 배치 순번", ["전체"] + [f"{i}번" for i in range(1, 11)], key="g_batch")
+
+    if df_gm.empty or g_bean == "데이터 없음":
+        st.info("아직 선택한 머신/원두의 로스팅 데이터가 없습니다. 1번 탭에서 먼저 업로드해 주세요.")
+        return
+
+    sub = df_gm[df_gm["원두"] == g_bean].copy()
+    if g_batch != "전체" and "배치순번" in sub.columns:
+        batch_filtered = sub[sub["배치순번"] == g_batch]
+        if not batch_filtered.empty:
+            sub = batch_filtered
+
+    if not df_tasting.empty and {"머신", "원두", "로스팅날짜", "평균점수"}.issubset(df_tasting.columns):
+        t_scores = df_tasting.copy()
+        t_scores["평균점수_num"] = pd.to_numeric(t_scores["평균점수"], errors="coerce")
+        t_scores["_gkey"] = (
+            t_scores["머신"].astype(str) + "|" +
+            t_scores["원두"].astype(str) + "|" +
+            t_scores["로스팅날짜"].astype(str)
+        )
+        group_score_map = t_scores.groupby("_gkey")["평균점수_num"].mean().round(2)
+        sub["_gkey"] = g_machine + "|" + sub["원두"].astype(str) + "|" + sub["날짜"].astype(str)
+        sub["팀평점"] = sub["_gkey"].map(group_score_map)
+    else:
+        sub["팀평점"] = None
+
+    sub["_t"] = pd.to_numeric(sub.get("실내온도(°C)"), errors="coerce").fillna(g_temp)
+    sub["_h"] = pd.to_numeric(sub.get("실내습도(%)"), errors="coerce").fillna(g_humid)
+    sub["_s"] = pd.to_numeric(sub["팀평점"], errors="coerce").fillna(7.0)
+    sub["_dist"] = (sub["_t"] - g_temp).abs() * 2 + (sub["_h"] - g_humid).abs() * 0.5 - sub["_s"] * 2
+    top5 = sub.sort_values("_dist").head(5)
+
+    st.markdown("#### ⭐ 추천 베스트 레퍼런스 TOP 5 (투입 BT·AT 및 흐름 비교)")
+    show_cols = [
+        c for c in [
+            "파일명", "날짜", "중량", "배치순번", "직전배출온도(°C)",
+            "투입 BT(°C)", "투입 AT(°C)", "TP 시간", "TP BT(°C)",
+            "1차 시간", "배출 시간", "배출 BT(°C)", "DTR(%)", "평균 RoR(TP→1차)",
+            "실내온도(°C)", "실내습도(%)", "팀평점",
+        ] if c in top5.columns
+    ]
+    st.dataframe(top5[show_cols], use_container_width=True, hide_index=True)
+
+    if not df_notes.empty and {"머신", "원두"}.issubset(df_notes.columns):
+        recent_notes = df_notes[(df_notes["머신"] == g_machine) & (df_notes["원두"] == g_bean)].tail(3)
+        if not recent_notes.empty:
+            st.markdown("#### 📝 최근 로스터 조정 노트")
+            n_cols = [c for c in ["기록시각", "작성자", "대상배치", "다음 로스팅 조정안"] if c in recent_notes.columns]
+            st.dataframe(recent_notes[n_cols], use_container_width=True, hide_index=True)
