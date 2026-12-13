@@ -37,7 +37,7 @@ def _split_good_and_wish(wish_raw: str):
     s = str(wish_raw or "").strip()
     if not s:
         return "", ""
-    m = re.match(r"^\[좋은 점\]\s*(.*?)(?:\s*/\s*(.*))?$", s)
+    m = re.match(r"^[좋은 점]\s*(.*?)(?:\s*/\s*(.*))?$", s)
     if m:
         good = (m.group(1) or "").strip()
         wish = (m.group(2) or "").strip()
@@ -111,7 +111,7 @@ def render_tasting_input_tab(
         key="tasting_method_v7",
     )
 
-   recipe_summary = ""
+    recipe_summary = ""
     if method == "커핑":
         with st.container(border=True):
             with st.expander("☕ 기본 커핑 진행 방법 (클릭해서 열기)", expanded=False):
@@ -146,89 +146,4 @@ def render_tasting_input_tab(
             recipe_summary = st.text_area(
                 "나만의 드립 레시피",
                 height=110,
-                placeholder="예: 원두 20g, 물 92°C, 2:30, 60g 블룸 → 60g 1차 → 100g 2차 → 100g 가수",
-                key="drip_recipe_v7",
-            )
-
-    with st.form("tasting_input_form_v7", clear_on_submit=True):
-        t_author = st.text_input("작성자 이름", placeholder="예: 지은, 진형, 용원, 태훈, 지현, 준엽")
-        c_date, c_degas = st.columns([1.2, 1.8])
-        with c_date:
-            eval_date = st.date_input("평가 날짜", value=date.today())
-        with c_degas:
-            preview_degas = _calc_degas_days(sel_date, eval_date)
-            st.markdown("<br>", unsafe_allow_html=True)
-            st.write(f"**디개싱 상태:** {_format_degas_label(preview_degas)}")
-
-        st.markdown("**항목별 점수 (1 ~ 10점)**")
-        s1, s2 = st.columns(2)
-        with s1:
-            sc_acidity = st.slider("산미", 1, 10, 7)
-            sc_body = st.slider("바디", 1, 10, 7)
-        with s2:
-            sc_sweet = st.slider("단맛", 1, 10, 7)
-            sc_after = st.slider("후미", 1, 10, 7)
-
-        tags = st.multiselect("맛 태그 선택 (커핑휠 참고)", FLAVOR_TAGS)
-        good_point = st.text_area("좋은 점", placeholder="예: 깔끔한 단맛과 산미의 조화가 좋음")
-        weak_point = st.text_area("아쉬운 점", placeholder="예: 후반부 단맛이 살짝 부족하고 텁텁함이 남음")
-        wish_point = st.text_area("더 발현됐으면 하는 점", placeholder="예: 시트러스 산미가 조금 더 선명하고 깔끔하게 올라왔으면 좋겠음")
-
-        if st.form_submit_button("✅ 테이스팅 피드백 저장", type="primary", use_container_width=True):
-            if not t_author.strip():
-                st.warning("작성자 이름을 입력해 주세요.")
-            else:
-                avg_score = round((sc_acidity + sc_sweet + sc_body + sc_after) / 4.0, 2)
-                degas_days = preview_degas if preview_degas is not None else ""
-                now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
-                good_str = f"[좋은 점] {good_point.strip()}" if good_point.strip() else ""
-                wish_combined = f"{good_str} / {wish_point.strip()}".strip(" /") if (good_str or wish_point.strip()) else ""
-
-                row = [
-                    now_str, t_author.strip(), sel_machine, t_bean, sel_date,
-                    unified_batch_id, str(eval_date), degas_days, method, recipe_summary.strip(),
-                    sc_acidity, sc_sweet, sc_body, sc_after, avg_score,
-                    ", ".join(tags), weak_point.strip(), wish_combined,
-                ]
-                post_to_sheets(web_app_url, {"action": "add_tasting", "row": row})
-                degas_msg = f" (디개싱 {degas_days}일 차)" if degas_days != "" else ""
-                st.success(f"🎉 저장 완료! 평균 점수: **{avg_score}점**{degas_msg}")
-                on_data_changed()
-
-
-def render_tasting_review_tab(df_tasting: pd.DataFrame):
-    st.subheader("팀 테이스팅 리뷰 (커핑 · 에스프레소 · 드립 비교)")
-    if df_tasting.empty or "원두" not in df_tasting.columns:
-        st.info("아직 등록된 테이스팅 피드백이 없습니다. 3번 탭에서 첫 피드백을 남겨보세요.")
-        return
-
-    r_beans = sorted(df_tasting["원두"].dropna().unique().tolist())
-    rev_bean = st.selectbox("원두 필터", ["전체"] + r_beans, key="rev_bean_v7")
-    view_df = df_tasting.copy() if rev_bean == "전체" else df_tasting[df_tasting["원두"] == rev_bean].copy()
-
-    good_list = []
-    wish_list = []
-    for raw_w in view_df.get("원하는발현", pd.Series([""] * len(view_df))):
-        g, w = _split_good_and_wish(raw_w)
-        good_list.append(g)
-        wish_list.append(w)
-    view_df["좋은점"] = good_list
-    view_df["더발현점"] = wish_list
-
-    num_cols = [c for c in ["산미", "단맛", "바디", "후미", "평균점수"] if c in view_df.columns]
-    if num_cols and "추출방식" in view_df.columns:
-        tmp = view_df.copy()
-        for col in num_cols:
-            tmp[col] = pd.to_numeric(tmp[col], errors="coerce")
-        st.markdown("#### 📊 추출 방식별 평균 점수")
-        method_summary = tmp.groupby("추출방식")[num_cols].mean().round(2).reset_index()
-        st.dataframe(method_summary, use_container_width=True, hide_index=True)
-
-    st.markdown("#### 🗣️ 팀원 피드백 (좋은 점 · 아쉬운 점 · 더 발현됐으면 하는 점)")
-    display_cols = [
-        c for c in [
-            "로스팅날짜", "머신", "원두", "디개싱일수", "추출방식", "작성자",
-            "평균점수", "맛태그", "좋은점", "아쉬운점", "더발현점", "추출조건",
-        ] if c in view_df.columns
-    ]
-    st.dataframe(view_df[display_cols].iloc[::-1], use_container_width=True, hide_index=True)
+                placeholder="예: 원두 20g,
