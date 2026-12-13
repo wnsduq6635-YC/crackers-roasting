@@ -100,24 +100,75 @@ def parse_probat_preset_rules(pattern_str: str) -> list:
     return rules
 
 
+def _extract_date_from_filename(base: str) -> str:
+    m_sep = re.search(r"(?:^|[^\d])(20\d{2}|\d{2})[-_.](\d{1,2})[-_.](\d{1,2})(?:$|[^\d])", base)
+    if m_sep:
+        y_raw, m_raw, d_raw = m_sep.group(1), int(m_sep.group(2)), int(m_sep.group(3))
+        year = int(y_raw) if len(y_raw) == 4 else 2000 + int(y_raw)
+        if 1 <= m_raw <= 12 and 1 <= d_raw <= 31:
+            return f"{year:04d}-{m_raw:02d}-{d_raw:02d}"
+
+    m_compact = re.match(r"^(20\d{2}|\d{2})(\d{2})(\d{2})(?:$|[\s_-])", base)
+    if m_compact:
+        y_raw, m_raw, d_raw = m_compact.group(1), int(m_compact.group(2)), int(m_compact.group(3))
+        year = int(y_raw) if len(y_raw) == 4 else 2000 + int(y_raw)
+        if 1 <= m_raw <= 12 and 1 <= d_raw <= 31:
+            return f"{year:04d}-{m_raw:02d}-{d_raw:02d}"
+
+    return ""
+
+
 def parse_filename_meta(filename: str):
     base = re.sub(r"\.alog$", "", filename, flags=re.IGNORECASE).strip()
-    weight_match = re.search(r"(\d+(?:\.\d+)?\s*(?:kg|g))", base, flags=re.IGNORECASE)
-    weight = weight_match.group(1).replace(" ", "").lower() if weight_match else ""
+    parsed_date = _extract_date_from_filename(base)
 
-    batch_match = re.search(r"(\d+)\s*번", base)
-    batch_num = f"{batch_match.group(1)}번" if batch_match else ""
+    # 1. 중량 추출 (예: 12kg, 500g)
+    weight_match = re.search(r"(\d+(?:\.\d+)?)\s*(kg|g)(?=$|[\s_-])", base, flags=re.IGNORECASE)
+    weight = f"{weight_match.group(1)}{weight_match.group(2).lower()}" if weight_match else ""
 
+    # 2. 명시적 배치순번 추출 (예: 1번, batch 1, batch1, 1배치, 1차, #1, B1)
+    batch_num = ""
+    batch_span = None
+    batch_patterns = [
+        r"(\d+)\s*번",
+        r"(?:batch|배치)\s*#?\s*(\d+)",
+        r"(\d+)\s*(?:차|배치)",
+        r"(?:^|[\s_-])#(\d+)(?=$|[\s_-])",
+        r"(?:^|[\s_-])[bB](\d+)(?=$|[\s_-])",
+    ]
+    for pat in batch_patterns:
+        m = re.search(pat, base, flags=re.IGNORECASE)
+        if m:
+            batch_num = f"{int(m.group(1))}번"
+            batch_span = m.group(0)
+            break
+
+    # 3. 날짜·시각·중량·배치 토큰 제거 후 순수 원두명 추출
     cleaned = base
     if weight_match:
-        cleaned = cleaned.replace(weight_match.group(0), "")
-    if batch_match:
-        cleaned = cleaned.replace(batch_match.group(0), "")
-    cleaned = re.sub(r"#?\d+[_\s]*\d{2,4}[-_.]\d{2}[-_.]\d{2}(?:[_\s]\d{4})?", "", cleaned)
+        cleaned = cleaned.replace(weight_match.group(0), " ")
+    if batch_span:
+        cleaned = cleaned.replace(batch_span, " ")
+
+    # 선행 아티산 번호(#1_), 구분자 날짜+시각(26-12-09_1445, 2026-12-09), 압축 날짜(261209) 제거
+    cleaned = re.sub(r"^#\d+[_\s-]+", "", cleaned)
+    cleaned = re.sub(r"(?:20\d{2}|\d{2})[-_.]\d{1,2}[-_.]\d{1,2}(?:[_\s-]?\d{4,6})?", " ", cleaned)
+    cleaned = re.sub(r"^(?:20\d{2}|\d{2})\d{4}(?:[_\s-]?\d{4,6})?(?=$|[\s_-])", " ", cleaned)
     cleaned = re.sub(r"[_\-\s]+", " ", cleaned).strip()
 
+    # 4. 명시적 표기가 없을 때 원두명 끝에 붙은 배치 번호 추출 (예: 리허설1, 우라가2, rehearsal 1)
+    if not batch_num and cleaned:
+        m_kor_tail = re.match(r"^(.+[가-힣])\s*(\d{1,2})$", cleaned)
+        m_space_tail = re.match(r"^(.+?)\s+(\d{1,2})$", cleaned)
+        if m_kor_tail:
+            cleaned = m_kor_tail.group(1).strip()
+            batch_num = f"{int(m_kor_tail.group(2))}번"
+        elif m_space_tail:
+            cleaned = m_space_tail.group(1).strip()
+            batch_num = f"{int(m_space_tail.group(2))}번"
+
     bean_name = cleaned if cleaned else base
-    return bean_name, weight, batch_num
+    return bean_name, weight, batch_num, parsed_date
 
 
 def detect_machine_from_alog(data: dict) -> str:
@@ -360,13 +411,17 @@ def parse_uploaded_alog(filename: str, raw_bytes: bytes):
     if dev_rise is not None and dev_time and dev_time > 0:
         ror_dev = dev_rise / (dev_time / 60.0)
 
-    bean_name, weight_str, batch_num = parse_filename_meta(filename)
+    bean_name, weight_str, batch_num, parsed_date = parse_filename_meta(filename)
     if not weight_str:
         weight_info = data.get("weight", [])
         if len(weight_info) >= 3 and weight_info[0]:
-            weight_str = f"{weight_info[0]}{str(weight_info[2]).lower()}"
+            weight_str = f"{float(weight_info[0]):g}{str(weight_info[2]).lower()}"
+    if not batch_num:
+        batch_nr = safe_int(data.get("roastbatchnr"), 0)
+        if batch_nr > 0:
+            batch_num = f"{batch_nr}번"
 
-    roast_date = data.get("roastisodate") or data.get("roastdate", "")
+    roast_date = data.get("roastisodate") or parsed_date or data.get("roastdate", "")
     title = data.get("title") or data.get("beans") or filename
     start_epoch = extract_start_epoch(data)
     charge_epoch = (start_epoch + charge_t0) if start_epoch else None
