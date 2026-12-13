@@ -4,7 +4,7 @@ import io
 import re
 from datetime import datetime
 
-# 영문/약어 파일명을 표준 원두명으로 자동 통일하는 매핑 사전 (소문자 기준)
+# 영문/약어 원두명을 표준 원두명으로 자동 통일하는 사전 (소문자 기준)
 BEAN_NAME_ALIASES = {
     "rehearsal": "리허설",
 }
@@ -19,7 +19,8 @@ def normalize_bean_name(raw_name: str) -> str:
         return BEAN_NAME_ALIASES[key]
     tokens = s.split(" ")
     replaced = [BEAN_NAME_ALIASES.get(tok.lower(), tok) for tok in tokens]
-    return " ".join(replaced)
+    joined = " ".join(replaced).strip()
+    return BEAN_NAME_ALIASES.get(joined.lower(), joined)
 
 
 def fmt_time(sec):
@@ -125,7 +126,7 @@ def _extract_date_from_filename(base: str) -> str:
         if 1 <= m_raw <= 12 and 1 <= d_raw <= 31:
             return f"{year:04d}-{m_raw:02d}-{d_raw:02d}"
 
-    m_compact = re.match(r"^(20\d{2}|\d{2})(\d{2})(\d{2})(?:$|[\s_-])", base)
+    m_compact = re.search(r"(?:^|[^\d])(20\d{2}|\d{2})(\d{2})(\d{2})(?:$|[^\d])", base)
     if m_compact:
         y_raw, m_raw, d_raw = m_compact.group(1), int(m_compact.group(2)), int(m_compact.group(3))
         year = int(y_raw) if len(y_raw) == 4 else 2000 + int(y_raw)
@@ -135,23 +136,23 @@ def _extract_date_from_filename(base: str) -> str:
     return ""
 
 
-def parse_filename_meta(filename: str):
+def parse_filename_meta(filename: str, data: dict = None):
+    data = data or {}
     base = re.sub(r"\.alog$", "", filename, flags=re.IGNORECASE).strip()
     parsed_date = _extract_date_from_filename(base)
 
-    # 1. 중량 추출 (예: 12kg, 500g)
-    weight_match = re.search(r"(\d+(?:\.\d+)?)\s*(kg|g)(?=$|[\s_-])", base, flags=re.IGNORECASE)
-    weight = f"{weight_match.group(1)}{weight_match.group(2).lower()}" if weight_match else ""
+    # 1. 중량 추출 (예: 12kg, 500g, (12kg), _12kg_)
+    weight_match = re.search(r"(\d+(?:\.\d+)?)\s*(kg|g)(?=$|[\s_\-)\]])", base, flags=re.IGNORECASE)
+    weight = f"{float(weight_match.group(1)):g}{weight_match.group(2).lower()}" if weight_match else ""
 
-    # 2. 명시적 배치순번 추출 (예: 1번, batch 1, batch1, 1배치, 1차, #1, B1)
+    # 2. 명시적 배치순번 추출 (예: 1번, batch 1, batch 1_2, batch1, 1배치, 1차, B1)
     batch_num = ""
     batch_span = None
     batch_patterns = [
         r"(\d+)\s*번",
-        r"(?:batch|배치)\s*#?\s*(\d+)",
+        r"(?:batch|배치)\s*#?\s*(\d+)(?:[_-]\d+)?",
         r"(\d+)\s*(?:차|배치)",
-        r"(?:^|[\s_-])#(\d+)(?=$|[\s_-])",
-        r"(?:^|[\s_-])[bB](\d+)(?=$|[\s_-])",
+        r"(?:^|[\s_\-(])[bB](\d+)(?=$|[\s_\-)])",
     ]
     for pat in batch_patterns:
         m = re.search(pat, base, flags=re.IGNORECASE)
@@ -160,28 +161,59 @@ def parse_filename_meta(filename: str):
             batch_span = m.group(0)
             break
 
-    # 3. 날짜·시각·중량·배치 토큰 제거 후 순수 원두명 추출
+    # 3. 날짜·시각·아티산 누적 번호·중량·배치 표기 제거
     cleaned = base
     if weight_match:
         cleaned = cleaned.replace(weight_match.group(0), " ")
     if batch_span:
         cleaned = cleaned.replace(batch_span, " ")
 
-    cleaned = re.sub(r"^#\d+[_\s-]+", "", cleaned)
-    cleaned = re.sub(r"(?:20\d{2}|\d{2})[-_.]\d{1,2}[-_.]\d{1,2}(?:[_\s-]?\d{4,6})?", " ", cleaned)
-    cleaned = re.sub(r"^(?:20\d{2}|\d{2})\d{4}(?:[_\s-]?\d{4,6})?(?=$|[\s_-])", " ", cleaned)
-    cleaned = re.sub(r"[_\-\s]+", " ", cleaned).strip()
+    # .alog 내부 날짜/시각/누적 카운터(roastbatchnr) 우선 제거
+    iso_date = str(data.get("roastisodate", "")).strip()
+    if re.match(r"^\d{4}-\d{2}-\d{2}$", iso_date):
+        yyyy, mm, dd = iso_date.split("-")
+        yy = yyyy[2:]
+        for d_pat in (
+            rf"{yyyy}[-_.]{mm}[-_.]{dd}",
+            rf"{yy}[-_.]{mm}[-_.]{dd}",
+            rf"{yyyy}{mm}{dd}",
+            rf"{yy}{mm}{dd}",
+        ):
+            cleaned = re.sub(d_pat, " ", cleaned)
 
-    # 4. 명시적 표기가 없을 때 원두명 끝에 붙은 배치 번호 추출 (예: 리허설1, 우라가2, rehearsal 1)
-    if not batch_num and cleaned:
-        m_kor_tail = re.match(r"^(.+[가-힣])\s*(\d{1,2})$", cleaned)
-        m_space_tail = re.match(r"^(.+?)\s+(\d{1,2})$", cleaned)
-        if m_kor_tail:
-            cleaned = m_kor_tail.group(1).strip()
-            batch_num = f"{int(m_kor_tail.group(2))}번"
-        elif m_space_tail:
-            cleaned = m_space_tail.group(1).strip()
-            batch_num = f"{int(m_space_tail.group(2))}번"
+    roast_time = str(data.get("roasttime", "")).strip()
+    if re.match(r"^\d{2}:\d{2}", roast_time):
+        t_parts = roast_time.split(":")
+        hh, mi = t_parts[0], t_parts[1]
+        ss = t_parts[2] if len(t_parts) >= 3 else ""
+        t_pats = [rf"{hh}[:_\-]{mi}(?:[:_\-]{ss})?", rf"{hh}{mi}(?:{ss})?"]
+        for tp in t_pats:
+            cleaned = re.sub(rf"(?:^|[\s_\-(]){tp}(?=$|[\s_\-)])", " ", cleaned)
+
+    batch_nr = safe_int(data.get("roastbatchnr"), 0)
+    if batch_nr > 0:
+        cleaned = re.sub(rf"(?:^|[\s_\-(])#?{batch_nr}(?=$|[\s_\-)])", " ", cleaned)
+
+    # 일반 날짜·시각·#번호 패턴 추가 정리
+    cleaned = re.sub(r"(?:^|[\s_\-(])#\d+(?=$|[\s_\-)])", " ", cleaned)
+    cleaned = re.sub(r"(?:20\d{2}|\d{2})[-_.]\d{1,2}[-_.]\d{1,2}(?:[_\s-]?\d{4,6})?", " ", cleaned)
+    cleaned = re.sub(r"(?:^|[\s_-])(?:20\d{2}|\d{2})\d{4}(?:[_\s-]?\d{4,6})?(?=$|[\s_-])", " ", cleaned)
+    cleaned = re.sub(r"(?:^|[\s_-])\d{2}[:\-_]\d{2}(?:[:\-_]\d{2})?(?=$|[\s_-])", " ", cleaned)
+    cleaned = re.sub(r"[()\[\]{}_\-]+", " ", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+
+    # 4. 원두명 앞/뒤에 붙은 1~2자리 배치 번호 분리 (예: 리허설1, 리허설 2, rehearsal1, 1 리허설)
+    if cleaned:
+        m_tail = re.match(r"^(.+?[^\d\s])\s*(\d{1,2})$", cleaned)
+        m_head = re.match(r"^(\d{1,2})\s+(.+)$", cleaned)
+        if m_tail:
+            cleaned = m_tail.group(1).strip()
+            if not batch_num:
+                batch_num = f"{int(m_tail.group(2))}번"
+        elif m_head:
+            cleaned = m_head.group(2).strip()
+            if not batch_num:
+                batch_num = f"{int(m_head.group(1))}번"
 
     raw_bean = cleaned if cleaned else base
     bean_name = normalize_bean_name(raw_bean)
@@ -428,15 +460,15 @@ def parse_uploaded_alog(filename: str, raw_bytes: bytes):
     if dev_rise is not None and dev_time and dev_time > 0:
         ror_dev = dev_rise / (dev_time / 60.0)
 
-    bean_name, weight_str, batch_num, parsed_date = parse_filename_meta(filename)
+    bean_name, weight_str, batch_num, parsed_date = parse_filename_meta(filename, data)
     if not weight_str:
         weight_info = data.get("weight", [])
         if len(weight_info) >= 3 and weight_info[0]:
             weight_str = f"{float(weight_info[0]):g}{str(weight_info[2]).lower()}"
     if not batch_num:
-        batch_nr = safe_int(data.get("roastbatchnr"), 0)
-        if batch_nr > 0:
-            batch_num = f"{batch_nr}번"
+        batch_pos = safe_int(data.get("roastbatchpos"), 0)
+        if batch_pos > 0:
+            batch_num = f"{batch_pos}번"
 
     roast_date = data.get("roastisodate") or parsed_date or data.get("roastdate", "")
     title = data.get("title") or data.get("beans") or filename
