@@ -45,43 +45,39 @@ def _split_good_and_wish(wish_raw: str):
     return "", s
 
 
-@st.cache_data(show_spinner=False)
 def _build_bean_batch_index(df_all_roasts: pd.DataFrame):
     if df_all_roasts is None or df_all_roasts.empty or "원두" not in df_all_roasts.columns:
         return [], {}
 
-    sub = df_all_roasts[["원두", "날짜", "머신"]].dropna(subset=["원두"]).copy()
-    sub["원두"] = sub["원두"].astype(str).str.strip()
-    sub["날짜"] = sub["날짜"].fillna("").astype(str).str.strip()
-    sub["머신"] = sub["머신"].fillna("").astype(str).str.strip()
-    sub = sub[sub["원두"] != ""]
+    counts = {}
+    for row in df_all_roasts.itertuples(index=False):
+        bean = str(getattr(row, "원두", "") or "").strip()
+        if not bean:
+            continue
+        r_date = str(getattr(row, "날짜", "") or "").strip()
+        machine = str(getattr(row, "머신", "") or "").strip()
+        key = (bean, r_date, machine)
+        counts[key] = counts.get(key, 0) + 1
 
-    if sub.empty:
+    if not counts:
         return [], {}
 
-    grouped = (
-        sub.groupby(["원두", "날짜", "머신"], as_index=False)
-        .size()
-        .rename(columns={"size": "배치수"})
-    )
-    grouped["_sort_dt"] = pd.to_datetime(grouped["날짜"], errors="coerce")
-    grouped = grouped.sort_values(
-        by=["원두", "_sort_dt", "날짜", "머신"],
-        ascending=[True, False, False, True],
-        na_position="last",
-    )
+    by_bean = {}
+    for (bean, r_date, machine), cnt in counts.items():
+        by_bean.setdefault(bean, []).append((r_date, machine, cnt))
 
-    beans = sorted(grouped["원두"].unique().tolist())
+    beans = sorted(by_bean.keys())
     index_map = {}
-    for bean_name, grp in grouped.groupby("원두", sort=False):
+    for bean in beans:
+        items = sorted(by_bean[bean], key=lambda x: (x[0], x[1]), reverse=True)
         options = []
         meta_by_label = {}
-        for row in grp.itertuples(index=False):
-            suffix = f" · 총 {row.배치수}배치 합본" if row.배치수 > 1 else ""
-            label = f"{row.날짜} | {bean_name} ({row.머신}){suffix}"
+        for r_date, machine, cnt in items:
+            suffix = f" · 총 {cnt}배치 합본" if cnt > 1 else ""
+            label = f"{r_date} | {bean} ({machine}){suffix}"
             options.append(label)
-            meta_by_label[label] = (row.날짜, row.머신)
-        index_map[bean_name] = (options, meta_by_label)
+            meta_by_label[label] = (r_date, machine)
+        index_map[bean] = (options, meta_by_label)
 
     return beans, index_map
 
