@@ -1,75 +1,151 @@
 import json
+import re
+import urllib.error
 import urllib.request
 import pandas as pd
 import streamlit as st
 
-# ==========================================================
-# 웹 앱 URL, 직원 접속 비밀번호, 삭제용 비밀번호 설정
-# ==========================================================
-WEB_APP_URL = "https://script.google.com/macros/s/AKfycbxejkORPrLcDPS7hU3wd9a5wRqP828l_t3MqdBJOME0Yq-DFff-AKKbLjnuEhPGT-T2/exec"
-APP_ACCESS_PASSWORD = "9900"  # 비워두면("") 비밀번호 화면 생략
-DELETE_PASSWORD = "qwer1234!"
+# Streamlit Secrets에서 환경변수 로드 (없을 경우 기본값 사용)
+APP_ACCESS_PASSWORD = st.secrets.get("APP_ACCESS_PASSWORD", "crackers1234")
+DELETE_PASSWORD = st.secrets.get("DELETE_PASSWORD", "crackers9999")
+WEB_APP_URL = st.secrets.get("WEB_APP_URL", "")
 
-DEFAULT_MACHINES = ["프로밧_12kg", "칼레이도_스나이퍼"]
+# 시스템 전용 시트 목록 (머신 시트 자동 분류 시 제외)
+SYSTEM_SHEETS = {
+    "테이스팅_피드백",
+    "로스터_조정노트",
+    "프로밧_화력프리셋",
+    "설정",
+    "config",
+}
 
-SYSTEM_TABS = {"테이스팅_피드백", "로스터_조정노트", "프로밧_화력프리셋", "시트1", "Sheet1"}
-
+# 커핑휠 기반 맛 태그 목록
 FLAVOR_TAGS = [
-    "자스민", "꽃향기", "베르가못", "레몬/라임", "오렌지/시트러스",
-    "베리류(딸기/블루베리)", "복숭아/살구", "사과/배", "열대과일", "건과일(건포도/자두)",
-    "흑설탕", "캐러멜", "꿀", "바닐라", "밀크초콜릿", "다크초콜릿", "카카오",
-    "아몬드", "헤이즐넛", "땅콩", "고소한 곡물",
-    "시나몬/스파이스", "허브/티라이크", "스모키", "로스티", "우디",
-    "클린컵", "주이시", "실키/크리미", "텁텁함(아스트린젠트)", "탄맛/쓴맛", "풋내(언더디벨롭)", "베이크드(단조로움)",
+    "플로럴(자스민/꽃향)",
+    "시트러스(레몬/오렌지/자몽)",
+    "베리류(딸기/블루베리/라즈베리)",
+    "핵과류(복숭아/살구/자두)",
+    "열대과일(망고/파인애플)",
+    "사과/배/포도",
+    "브라운슈거/카라멜",
+    "꿀/메이플시럽",
+    "밀크초콜릿",
+    "다크초콜릿/카카오",
+    "견과류(아몬드/헤이즐넛)",
+    "구운곡물/비스킷",
+    "스파이시(시나몬/정향)",
+    "허브/티라이크",
+    "발효/와이니",
+    "스모키/로스티",
+    "떫음/아스트린젠트",
+    "풋내/그린",
 ]
 
 
-@st.cache_data(show_spinner="구글 시트 데이터를 불러오는 중...")
-def fetch_all_sheets(url: str):
-    if not url or "여기에_웹앱_URL" in url:
-        return None, "config_and_sheets.py의 WEB_APP_URL에 구글 Apps Script 주소를 입력해 주세요."
+@st.cache_data(ttl=120, show_spinner=False)
+def fetch_all_sheets(web_app_url: str):
+    """Google Apps Script Web App에서 전체 시트 데이터를 가져옵니다."""
+    if not web_app_url or not str(web_app_url).strip():
+        return {}, "WEB_APP_URL이 설정되지 않았습니다. Streamlit Secrets를 확인해 주세요."
+
     try:
-        req = urllib.request.Request(url, method="GET")
-        with urllib.request.urlopen(req, timeout=20) as resp:
-            res = json.loads(resp.read().decode("utf-8"))
-            if res.get("status") == "ok":
-                return res.get("sheets", {}), None
-            return None, "시트 데이터를 불러오지 못했습니다."
+        req = urllib.request.Request(str(web_app_url).strip(), method="GET")
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            raw_text = resp.read().decode("utf-8", errors="replace").strip()
+
+        if not raw_text:
+            return {}, "Google Apps Script(doGet)에서 빈 응답을 반환했습니다."
+
+        data = json.loads(raw_text)
+        if isinstance(data, dict) and data.get("status") == "error":
+            return {}, f"Apps Script 조회 오류: {data.get('message', '알 수 없는 오류')}"
+
+        if isinstance(data, dict) and "sheets" in data:
+            return data["sheets"], None
+        if isinstance(data, dict):
+            return data, None
+
+        return {}, "시트 데이터 형식이 올바르지 않습니다."
     except Exception as e:
-        return None, f"구글 시트 연결 오류: {e}"
+        return {}, f"구글 시트 데이터 불러오기 실패: {e}"
 
 
-def post_to_sheets(url: str, payload: dict, timeout: int = 60):
-    data = json.dumps(payload).encode("utf-8")
+def get_machine_list(sheets_data: dict) -> list:
+    """전체 시트 중 시스템 시트를 제외한 로스팅 머신 시트 목록을 반환합니다."""
+    if not isinstance(sheets_data, dict):
+        return ["프로밧12kg", "칼레이도"]
+
+    machines = [
+        name for name in sheets_data.keys()
+        if str(name).strip() and str(name).strip() not in SYSTEM_SHEETS
+    ]
+    return machines if machines else ["프로밧12kg", "칼레이도"]
+
+
+def sheet_to_df(sheets_data: dict, sheet_name: str) -> pd.DataFrame:
+    """2차원 리스트 형태의 시트 데이터를 안전하게 DataFrame으로 변환합니다."""
+    if not isinstance(sheets_data, dict):
+        return pd.DataFrame()
+
+    raw_rows = sheets_data.get(sheet_name, [])
+    if not raw_rows or len(raw_rows) < 2:
+        return pd.DataFrame()
+
+    headers = [str(h).strip() for h in raw_rows[0]]
+    if not any(headers):
+        return pd.DataFrame()
+
+    num_cols = len(headers)
+    normalized_rows = []
+    for r in raw_rows[1:]:
+        row_list = list(r) if isinstance(r, (list, tuple)) else [r]
+        if not any(str(cell).strip() for cell in row_list):
+            continue
+        if len(row_list) < num_cols:
+            row_list.extend([""] * (num_cols - len(row_list)))
+        elif len(row_list) > num_cols:
+            row_list = row_list[:num_cols]
+        normalized_rows.append(row_list)
+
+    if not normalized_rows:
+        return pd.DataFrame(columns=headers)
+
+    return pd.DataFrame(normalized_rows, columns=headers)
+
+
+def post_to_sheets(web_app_url: str, payload: dict):
+    """Google Apps Script Web App으로 JSON 데이터를 전송하고 결과를 검증합니다."""
+    if not web_app_url or not str(web_app_url).strip():
+        raise ValueError("WEB_APP_URL이 비어 있습니다. Streamlit Secrets 설정을 확인해 주세요.")
+
+    data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     req = urllib.request.Request(
-        url,
+        str(web_app_url).strip(),
         data=data,
         headers={"Content-Type": "application/json; charset=utf-8"},
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return json.loads(resp.read().decode("utf-8"))
 
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            raw_text = resp.read().decode("utf-8", errors="replace").strip()
+    except urllib.error.HTTPError as e:
+        err_body = e.read().decode("utf-8", errors="replace")
+        clean_err = re.sub(r"<[^>]+>", " ", err_body)
+        clean_err = re.sub(r"\s+", " ", clean_err).strip()[:300]
+        raise ValueError(f"HTTP {e.code} 오류: {clean_err}") from e
 
-def sheet_to_df(sheets_dict: dict, sheet_name: str) -> pd.DataFrame:
-    """원본 시트 배열을 복사해 DataFrame으로 변환하고 시트 행 번호(_row_num)를 부여"""
-    rows = (sheets_dict or {}).get(sheet_name, [])
-    if len(rows) < 2:
-        cols = list(rows[0]) if rows else []
-        df = pd.DataFrame(columns=cols)
-        df["_row_num"] = pd.Series(dtype="int64")
-        return df
-    headers = list(rows[0])
-    body = [list(r) for r in rows[1:]]
-    df = pd.DataFrame(body, columns=headers)
-    df["_row_num"] = list(range(2, len(rows) + 1))
-    return df
+    if not raw_text:
+        raise ValueError("Google Apps Script가 빈 응답을 반환했습니다. doPost 반환값(ContentService)을 확인해 주세요.")
 
+    try:
+        result = json.loads(raw_text)
+    except json.JSONDecodeError as e:
+        clean_preview = re.sub(r"<[^>]+>", " ", raw_text)
+        clean_preview = re.sub(r"\s+", " ", clean_preview).strip()[:300]
+        raise ValueError(f"Apps Script가 JSON이 아닌 응답을 반환했습니다: {clean_preview}") from e
 
-def get_machine_list(sheets_dict: dict) -> list:
-    """프로밧_12kg를 1순위로 두고 시트의 머신 탭을 정렬"""
-    extra = [
-        k for k in (sheets_dict or {}).keys()
-        if k not in SYSTEM_TABS and k not in DEFAULT_MACHINES
-    ]
-    return list(DEFAULT_MACHINES) + extra
+    if isinstance(result, dict) and result.get("status") == "error":
+        raise ValueError(f"Apps Script 저장 오류: {result.get('message', '알 수 없는 오류')}")
+
+    return result
