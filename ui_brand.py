@@ -156,21 +156,19 @@ def apply_brand_style():
     )
 
 
-def render_brand_header():
-    """상단 에스프레소 워크벤치 헤더 렌더링"""
-    st.markdown(
-        """
-        <div class="compact-header-bar">
-            <div class="compact-header-title">
-                ☕ CRACKERS COFFEE ROASTERS
+def render_filename_rule_box():
+    """업로드 규칙 상자 (접기/펼치기)"""
+    with st.expander("📌 아티산 파일명 규칙 & 자동 보관 안내 (클릭해서 열기)", expanded=False):
+        st.markdown(
+            """
+            <div class="rule-box" style="margin-bottom: 0;">
+                <p>📌 <strong>[파일명 규칙]</strong> <code>원두명 중량 배치순번.alog</code>으로 저장해 주세요. (예: <span class="red-emphasis">리허설 12kg 1번.alog</span>, <span class="red-emphasis">리허설 12kg 2번.alog</span>)</p>
+                <p>📌 같은 날 같은 원두를 두 번 볶아 섞어 보관할 때도 위처럼 1번, 2번으로 각각 파일명을 짓되, 업로드 미리보기 표의 <strong>'원두' 칸을 똑같이(예: 리허설)</strong> 맞춰 저장하시면 직원용 테이스팅 화면에서 자동으로 하나로 합쳐집니다.</p>
+                <p>💾 <strong>[원본(.alog) & 시계열 CSV 자동 보관]</strong> 업로드 시 원본 .alog 파일과 정제된 시계열 CSV가 구글 드라이브(<code>로스팅_원본시계열_DB</code>)에 자동 저장되며, 5번 탭에서 다시 내려받을 수 있습니다.</p>
             </div>
-            <div class="compact-header-sub">
-                ROASTING & TASTING DB
-            </div>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
+            """,
+            unsafe_allow_html=True,
+        )
 
 
 def render_brand_footer():
