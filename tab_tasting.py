@@ -111,10 +111,11 @@ def render_tasting_input_tab(
         key="tasting_method_v7",
     )
 
-    recipe_summary = ""
+   recipe_summary = ""
     if method == "커핑":
         with st.container(border=True):
-            st.markdown(CUPPING_GUIDE_TEXT)
+            with st.expander("☕ 기본 커핑 진행 방법 (클릭해서 열기)", expanded=False):
+                st.markdown(CUPPING_GUIDE_TEXT)
             recipe_summary = st.text_input(
                 "커핑 메모 / 비율 조건 (선택)",
                 placeholder="예: 12g / 200ml / 94°C / 4분 브레이크",
