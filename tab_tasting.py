@@ -45,41 +45,63 @@ def _split_good_and_wish(wish_raw: str):
     return "", s
 
 
+@st.cache_data(show_spinner=False)
+def _build_bean_batch_index(df_all_roasts: pd.DataFrame):
+    if df_all_roasts is None or df_all_roasts.empty or "원두" not in df_all_roasts.columns:
+        return [], {}
+
+    sub = df_all_roasts[["원두", "날짜", "머신"]].dropna(subset=["원두"]).copy()
+    sub["원두"] = sub["원두"].astype(str).str.strip()
+    sub["날짜"] = sub["날짜"].fillna("").astype(str).str.strip()
+    sub["머신"] = sub["머신"].fillna("").astype(str).str.strip()
+    sub = sub[sub["원두"] != ""]
+
+    if sub.empty:
+        return [], {}
+
+    grouped = (
+        sub.groupby(["원두", "날짜", "머신"], as_index=False)
+        .size()
+        .rename(columns={"size": "배치수"})
+    )
+    grouped["_sort_dt"] = pd.to_datetime(grouped["날짜"], errors="coerce")
+    grouped = grouped.sort_values(
+        by=["원두", "_sort_dt", "날짜", "머신"],
+        ascending=[True, False, False, True],
+        na_position="last",
+    )
+
+    beans = sorted(grouped["원두"].unique().tolist())
+    index_map = {}
+    for bean_name, grp in grouped.groupby("원두", sort=False):
+        options = []
+        meta_by_label = {}
+        for row in grp.itertuples(index=False):
+            suffix = f" · 총 {row.배치수}배치 합본" if row.배치수 > 1 else ""
+            label = f"{row.날짜} | {bean_name} ({row.머신}){suffix}"
+            options.append(label)
+            meta_by_label[label] = (row.날짜, row.머신)
+        index_map[bean_name] = (options, meta_by_label)
+
+    return beans, index_map
+
+
 def render_tasting_input_tab(
     web_app_url: str,
     df_all_roasts: pd.DataFrame,
     on_data_changed,
 ):
     st.subheader("테이스팅 입력 (스마트폰 최적화)")
-    if df_all_roasts.empty or "원두" not in df_all_roasts.columns:
+    beans, index_map = _build_bean_batch_index(df_all_roasts)
+    if not beans:
         st.info("먼저 1번 탭에서 로스팅 파일을 업로드해 주세요.")
         return
 
-    beans = sorted(df_all_roasts["원두"].dropna().unique().tolist())
     t_bean = st.selectbox("1) 원두 선택", beans, key="t_bean_select_v7")
+    options, meta_by_label = index_map.get(t_bean, ([], {}))
 
-    bean_rows = df_all_roasts[df_all_roasts["원두"] == t_bean].copy()
-    grouped = (
-        bean_rows.groupby(["날짜", "머신"], as_index=False)
-        .size()
-        .rename(columns={"size": "배치수"})
-    )
-    grouped["_sort_dt"] = pd.to_datetime(grouped["날짜"], errors="coerce")
-    grouped = grouped.sort_values(
-        by=["_sort_dt", "날짜", "머신"],
-        ascending=[False, False, True],
-        na_position="last",
-    ).reset_index(drop=True)
-    grouped["표시명"] = grouped.apply(
-        lambda r: f"{r['날짜']} | {t_bean} ({r['머신']})"
-        + (f" · 총 {r['배치수']}배치 합본" if r["배치수"] > 1 else ""),
-        axis=1,
-    )
-
-    selected_label = st.selectbox("2) 날짜 / 머신 선택", grouped["표시명"].tolist(), key="t_batch_group_v7")
-    sel_grp = grouped[grouped["표시명"] == selected_label].iloc[0]
-    sel_date = str(sel_grp["날짜"])
-    sel_machine = str(sel_grp["머신"])
+    selected_label = st.selectbox("2) 날짜 / 머신 선택", options, key="t_batch_group_v7")
+    sel_date, sel_machine = meta_by_label[selected_label]
     unified_batch_id = make_group_key(sel_date, t_bean, sel_machine)
 
     today_degas = _calc_degas_days(sel_date, date.today())
