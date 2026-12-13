@@ -18,23 +18,21 @@ def apply_brand_style():
     st.markdown(
         f"""
         <style>
-        /* 1. 기본 배경 및 폰트 */
         @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@300;400;500;700;900&display=swap');
-        
+
         .stApp {{
             background-color: {COLOR_BG_CREAM};
             color: {COLOR_TEXT_MAIN};
             font-family: 'Noto Sans KR', -apple-system, BlinkMacSystemFont, sans-serif;
         }}
-        
-        /* 2. 컨테이너 패딩 조절 */
+
+        /* 상단 툴바에 헤더가 가려지지 않도록 여백 확보 */
         .block-container {{
-            padding-top: 1.0rem !important;
+            padding-top: 3.8rem !important;
             padding-bottom: 2.0rem !important;
             max-width: 1240px;
         }}
-        
-        /* 3. 상단 헤더 바 */
+
         .compact-header-bar {{
             display: flex;
             align-items: center;
@@ -61,8 +59,7 @@ def apply_brand_style():
             margin: 0;
             font-weight: 400;
         }}
-        
-        /* 4. 파일명 규칙 안내 박스 */
+
         .rule-box {{
             background-color: {COLOR_ALERT_BG};
             border: 1px solid {COLOR_ALERT_BORDER};
@@ -85,8 +82,7 @@ def apply_brand_style():
             color: #C23A22;
             font-weight: 700;
         }}
-        
-        /* 5. 스트림릿 탭 스타일 커스텀 */
+
         div[data-testid="stTabBar"] {{
             background-color: {COLOR_CARD_BG};
             border-radius: 10px;
@@ -108,8 +104,7 @@ def apply_brand_style():
             color: {COLOR_ROAST_AMBER} !important;
             border-bottom: 3px solid {COLOR_ROAST_AMBER} !important;
         }}
-        
-        /* 6. 입력 폼 & 카드 스타일 */
+
         div[data-testid="stForm"], .stForm {{
             background-color: {COLOR_CARD_BG};
             border: 1px solid {COLOR_BORDER} !important;
@@ -117,8 +112,7 @@ def apply_brand_style():
             padding: 20px !important;
             box-shadow: 0 2px 8px rgba(43, 30, 22, 0.04) !important;
         }}
-        
-        /* 7. 버튼 스타일 */
+
         .stButton > button,
         .stFormSubmitButton > button {{
             border-radius: 8px !important;
@@ -139,16 +133,14 @@ def apply_brand_style():
             border-color: {COLOR_ROAST_AMBER_HOVER} !important;
             box-shadow: 0 3px 6px rgba(180, 83, 9, 0.3) !important;
         }}
-        
-        /* 8. 슬라이더 & 라디오 버튼 색상 조정 */
+
         div[data-testid="stSlider"] {{
             padding-top: 5px;
         }}
         div[data-testid="stMarkdownContainer"] strong {{
             color: {COLOR_DARK_ESPRESSO};
         }}
-        
-        /* 9. 푸터 */
+
         .compact-footer {{
             margin-top: 24px;
             padding: 14px 0;
@@ -167,7 +159,7 @@ def apply_brand_style():
 def render_brand_header():
     """상단 에스프레소 워크벤치 헤더 렌더링"""
     st.markdown(
-        f"""
+        """
         <div class="compact-header-bar">
             <div class="compact-header-title">
                 ☕ CRACKERS COFFEE ROASTERS
@@ -198,8 +190,9 @@ def render_filename_rule_box():
     st.markdown(
         """
         <div class="rule-box">
-            <p><strong>⚠️ 아티산 파일명 규칙:</strong> <code>날짜_머신_원두_중량_배치순번.alog</code> 형태로 업로드해야 자동 분류됩니다.</p>
-            <p>예시: <span class="red-emphasis">2026-12-13_프로밧12kg_리허설_12kg_1번.alog</span> (띄어쓰기 대신 언더바 <code>_</code> 사용)</p>
+            <p>📌 <strong>[파일명 규칙]</strong> <code>원두명 중량 배치순번.alog</code>으로 저장해 주세요. (예: <span class="red-emphasis">리허설 12kg 1번.alog</span>, <span class="red-emphasis">리허설 12kg 2번.alog</span>)</p>
+            <p>📌 같은 날 같은 원두를 두 번 볶아 섞어 보관할 때도 위처럼 1번, 2번으로 각각 파일명을 짓되, 업로드 미리보기 표의 <strong>'원두' 칸을 똑같이(예: 리허설)</strong> 맞춰 저장하시면 직원용 테이스팅 화면에서 자동으로 하나로 합쳐집니다.</p>
+            <p>💾 <strong>[원본(.alog) & 시계열 CSV 자동 보관]</strong> 업로드 시 원본 .alog 파일과 정제된 시계열 CSV가 구글 드라이브(<code>로스팅_원본시계열_DB</code>)에 자동 저장되며, 5번 탭에서 다시 내려받을 수 있습니다.</p>
         </div>
         """,
         unsafe_allow_html=True,
