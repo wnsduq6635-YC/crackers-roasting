@@ -4,23 +4,46 @@ import io
 import re
 from datetime import datetime
 
-# 영문/약어 원두명을 표준 원두명으로 자동 통일하는 사전 (소문자 기준)
+# 기본 영문/약어 원두명 매핑 사전
 BEAN_NAME_ALIASES = {
     "rehearsal": "리허설",
+    "curtain call": "커튼콜",
+    "curtaincall": "커튼콜",
 }
 
 
-def normalize_bean_name(raw_name: str) -> str:
+def _canonical_key(text: str) -> str:
+    return re.sub(r"[\s_\-()\[\]{}]+", "", str(text or "").strip().lower())
+
+
+def normalize_bean_name(raw_name: str, extra_aliases: dict = None) -> str:
     s = re.sub(r"\s+", " ", str(raw_name or "")).strip()
     if not s:
         return ""
-    key = s.lower()
-    if key in BEAN_NAME_ALIASES:
-        return BEAN_NAME_ALIASES[key]
+
+    merged = {}
+    for k, v in BEAN_NAME_ALIASES.items():
+        ck = _canonical_key(k)
+        if ck:
+            merged[ck] = v
+    if isinstance(extra_aliases, dict):
+        for k, v in extra_aliases.items():
+            ck = _canonical_key(k)
+            if ck and v:
+                merged[ck] = str(v).strip()
+
+    full_key = _canonical_key(s)
+    if full_key in merged:
+        return merged[full_key]
+
     tokens = s.split(" ")
-    replaced = [BEAN_NAME_ALIASES.get(tok.lower(), tok) for tok in tokens]
+    replaced = []
+    for tok in tokens:
+        tk = _canonical_key(tok)
+        replaced.append(merged.get(tk, tok))
     joined = " ".join(replaced).strip()
-    return BEAN_NAME_ALIASES.get(joined.lower(), joined)
+    joined_key = _canonical_key(joined)
+    return merged.get(joined_key, joined)
 
 
 def fmt_time(sec):
@@ -136,7 +159,7 @@ def _extract_date_from_filename(base: str) -> str:
     return ""
 
 
-def parse_filename_meta(filename: str, data: dict = None):
+def parse_filename_meta(filename: str, data: dict = None, extra_aliases: dict = None):
     data = data or {}
     base = re.sub(r"\.alog$", "", filename, flags=re.IGNORECASE).strip()
     parsed_date = _extract_date_from_filename(base)
@@ -168,7 +191,6 @@ def parse_filename_meta(filename: str, data: dict = None):
     if batch_span:
         cleaned = cleaned.replace(batch_span, " ")
 
-    # .alog 내부 날짜/시각/누적 카운터(roastbatchnr) 우선 제거
     iso_date = str(data.get("roastisodate", "")).strip()
     if re.match(r"^\d{4}-\d{2}-\d{2}$", iso_date):
         yyyy, mm, dd = iso_date.split("-")
@@ -194,7 +216,6 @@ def parse_filename_meta(filename: str, data: dict = None):
     if batch_nr > 0:
         cleaned = re.sub(rf"(?:^|[\s_\-(])#?{batch_nr}(?=$|[\s_\-)])", " ", cleaned)
 
-    # 일반 날짜·시각·#번호 패턴 추가 정리
     cleaned = re.sub(r"(?:^|[\s_\-(])#\d+(?=$|[\s_\-)])", " ", cleaned)
     cleaned = re.sub(r"(?:20\d{2}|\d{2})[-_.]\d{1,2}[-_.]\d{1,2}(?:[_\s-]?\d{4,6})?", " ", cleaned)
     cleaned = re.sub(r"(?:^|[\s_-])(?:20\d{2}|\d{2})\d{4}(?:[_\s-]?\d{4,6})?(?=$|[\s_-])", " ", cleaned)
@@ -202,7 +223,7 @@ def parse_filename_meta(filename: str, data: dict = None):
     cleaned = re.sub(r"[()\[\]{}_\-]+", " ", cleaned)
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
 
-    # 4. 원두명 앞/뒤에 붙은 1~2자리 배치 번호 분리 (예: 리허설1, 리허설 2, rehearsal1, 1 리허설)
+    # 4. 원두명 앞/뒤에 붙은 1~2자리 배치 번호 분리
     if cleaned:
         m_tail = re.match(r"^(.+?[^\d\s])\s*(\d{1,2})$", cleaned)
         m_head = re.match(r"^(\d{1,2})\s+(.+)$", cleaned)
@@ -216,7 +237,7 @@ def parse_filename_meta(filename: str, data: dict = None):
                 batch_num = f"{int(m_head.group(1))}번"
 
     raw_bean = cleaned if cleaned else base
-    bean_name = normalize_bean_name(raw_bean)
+    bean_name = normalize_bean_name(raw_bean, extra_aliases=extra_aliases)
     return bean_name, weight, batch_num, parsed_date
 
 
@@ -399,7 +420,7 @@ def build_timeseries_csv(raw_data: dict, preset_pattern: str = "") -> str:
     return buf.getvalue()
 
 
-def parse_uploaded_alog(filename: str, raw_bytes: bytes):
+def parse_uploaded_alog(filename: str, raw_bytes: bytes, extra_aliases: dict = None):
     raw = raw_bytes.decode("utf-8", errors="ignore").strip()
     if not raw.startswith("{"):
         return None
@@ -460,7 +481,9 @@ def parse_uploaded_alog(filename: str, raw_bytes: bytes):
     if dev_rise is not None and dev_time and dev_time > 0:
         ror_dev = dev_rise / (dev_time / 60.0)
 
-    bean_name, weight_str, batch_num, parsed_date = parse_filename_meta(filename, data)
+    bean_name, weight_str, batch_num, parsed_date = parse_filename_meta(
+        filename, data, extra_aliases=extra_aliases
+    )
     if not weight_str:
         weight_info = data.get("weight", [])
         if len(weight_info) >= 3 and weight_info[0]:
