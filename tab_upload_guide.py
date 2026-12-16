@@ -9,7 +9,7 @@ from alog_parser import (
     parse_uploaded_alog,
     safe_float,
 )
-from config_and_sheets import post_to_sheets, sheet_to_df
+from config_and_sheets import extract_bean_alias_map, post_to_sheets, sheet_to_df
 from ui_brand import render_filename_rule_box
 
 
@@ -22,6 +22,9 @@ def render_upload_tab(
 ):
     st.markdown("#### 로스팅 기록 파일 업로드")
     render_filename_rule_box()
+
+    alias_map = extract_bean_alias_map(sheets_data)
+    df_aliases = sheet_to_df(sheets_data, "원두_별칭설정")
 
     preset_lookup = {}
     if not df_presets.empty:
@@ -123,6 +126,71 @@ def render_upload_tab(
                     st.success(f"✅ `{p_bean.strip()} {p_weight.strip()}` 프리셋 저장 완료: `{built_pattern}`")
                     on_data_changed()
 
+    with st.expander("🏷️ 원두명 별칭(통일) 설정 — 영문·띄어쓰기 차이 자동 합치기 (클릭해서 열기)"):
+        st.caption(
+            "같은 원두인데 파일명 표기가 다를 때 표준 원두명과 별칭을 등록해 두면 신규 업로드와 기존 기록이 자동으로 합쳐집니다.\n"
+            "공백, 대소문자, 하이픈(-), 언더바(_)는 자동으로 무시되므로 `curtain call`만 적어도 `curtaincall`까지 함께 인식합니다. 여러 별칭은 쉼표(,)로 구분해 입력하세요."
+        )
+
+        if df_aliases is not None and not df_aliases.empty:
+            show_a_cols = [c for c in ["표준 원두명", "별칭 목록", "수정시각"] if c in df_aliases.columns]
+            st.dataframe(df_aliases[show_a_cols], use_container_width=True, hide_index=True)
+        else:
+            st.dataframe(
+                pd.DataFrame([
+                    {"표준 원두명": "리허설", "별칭 목록": "rehearsal", "수정시각": "기본값"},
+                    {"표준 원두명": "커튼콜", "별칭 목록": "curtain call, curtaincall", "수정시각": "기본값"},
+                ]),
+                use_container_width=True,
+                hide_index=True,
+            )
+
+        with st.form("bean_alias_add_form", clear_on_submit=True):
+            ac1, ac2 = st.columns([1.2, 2.2])
+            with ac1:
+                std_bean_in = st.text_input("표준 원두명", placeholder="예: 커튼콜")
+            with ac2:
+                alias_list_in = st.text_input("별칭 목록 (쉼표로 구분)", placeholder="예: curtain call, curtaincall")
+
+            if st.form_submit_button("➕ 별칭 추가 / 업데이트", type="primary"):
+                if not std_bean_in.strip() or not alias_list_in.strip():
+                    st.warning("표준 원두명과 별칭 목록을 모두 입력해 주세요.")
+                else:
+                    post_to_sheets(
+                        web_app_url,
+                        {
+                            "action": "save_bean_alias",
+                            "bean": std_bean_in.strip(),
+                            "aliases": alias_list_in.strip(),
+                            "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M"),
+                        },
+                    )
+                    st.success(f"✅ `{std_bean_in.strip()}` 별칭 규칙이 저장되었습니다.")
+                    on_data_changed()
+
+        existing_std_beans = []
+        if df_aliases is not None and not df_aliases.empty and "표준 원두명" in df_aliases.columns:
+            existing_std_beans = [
+                str(b).strip() for b in df_aliases["표준 원두명"].dropna().tolist() if str(b).strip()
+            ]
+        if existing_std_beans:
+            del_c1, del_c2 = st.columns([2.2, 1.2])
+            with del_c1:
+                del_bean_sel = st.selectbox("삭제할 표준 원두 별칭 선택", existing_std_beans, key="del_bean_alias_sel")
+            with del_c2:
+                st.write("")
+                st.write("")
+                if st.button("🗑️ 선택한 별칭 삭제", key="btn_del_bean_alias"):
+                    post_to_sheets(
+                        web_app_url,
+                        {
+                            "action": "delete_bean_alias",
+                            "bean": del_bean_sel,
+                        },
+                    )
+                    st.success(f"✅ `{del_bean_sel}` 별칭 규칙이 삭제되었습니다.")
+                    on_data_changed()
+
     col1, col2 = st.columns(2)
     with col1:
         env_temp = st.number_input("실내 온도 (°C)", min_value=-10.0, max_value=50.0, value=21.0, step=0.5)
@@ -141,7 +209,7 @@ def render_upload_tab(
     parsed_list = []
     for uf in uploaded_files:
         raw_bytes = uf.getvalue()
-        item = parse_uploaded_alog(uf.name, raw_bytes)
+        item = parse_uploaded_alog(uf.name, raw_bytes, extra_aliases=alias_map)
         if item:
             default_pat = ""
             if item["machine"] == "프로밧_12kg":
