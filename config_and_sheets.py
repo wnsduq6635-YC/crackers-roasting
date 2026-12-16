@@ -8,7 +8,7 @@ import streamlit as st
 # Streamlit Secrets에서 환경변수 로드 (없을 경우 기본값 사용)
 APP_ACCESS_PASSWORD = st.secrets.get("APP_ACCESS_PASSWORD", "crackers1234")
 DELETE_PASSWORD = st.secrets.get("DELETE_PASSWORD", "crackers9999")
-WEB_APP_URL = "WEB_APP_URL", "https://script.google.com/macros/s/AKfycbzVOCyVgaZyqaWepg837a242YZ90rY8TszS-WWzIjl8vnudsW2bpBzLKfbCilsEJrlb/exec"
+WEB_APP_URL = ("WEB_APP_URL", "https://script.google.com/macros/s/AKfycbzVOCyVgaZyqaWepg837a242YZ90rY8TszS-WWzIjl8vnudsW2bpBzLKfbCilsEJrlb/exec")
 
 # 시스템 전용 시트 목록 (머신 시트 자동 분류 시 제외)
 SYSTEM_SHEETS = {
