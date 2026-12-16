@@ -45,39 +45,65 @@ def _split_good_and_wish(wish_raw: str):
     return "", s
 
 
+def _bean_sort_key(name: str):
+    """한글(가~힣) → 영문(A~Z, 대소문자 무시) → 숫자·기호 순으로 정렬합니다."""
+    s = str(name or "").strip()
+    if not s:
+        return (3, "", "")
+    ch = s[0]
+    if ("가" <= ch <= "힣") or ("ㄱ" <= ch <= "ㅎ") or ("ㅏ" <= ch <= "ㅣ"):
+        group = 0
+    elif "a" <= ch.lower() <= "z":
+        group = 1
+    else:
+        group = 2
+    return (group, s.lower(), s)
+
+
+def _date_sort_value(dt_str: str):
+    s = str(dt_str or "").strip()
+    if not s:
+        return (1, 0)
+    try:
+        return (0, -datetime.strptime(s[:10], "%Y-%m-%d").toordinal())
+    except Exception:
+        return (1, 0)
+
+
 def _build_bean_batch_index(df_all_roasts: pd.DataFrame):
     if df_all_roasts is None or df_all_roasts.empty or "원두" not in df_all_roasts.columns:
         return [], {}
 
     counts = {}
-    for row in df_all_roasts.itertuples(index=False):
-        bean = str(getattr(row, "원두", "") or "").strip()
+    for row in df_all_roasts[["원두", "날짜", "머신"]].itertuples(index=False, name=None):
+        bean = str(row[0]).strip() if pd.notna(row[0]) else ""
         if not bean:
             continue
-        r_date = str(getattr(row, "날짜", "") or "").strip()
-        machine = str(getattr(row, "머신", "") or "").strip()
-        key = (bean, r_date, machine)
+        dt = str(row[1]).strip() if pd.notna(row[1]) else ""
+        machine = str(row[2]).strip() if pd.notna(row[2]) else ""
+        key = (bean, dt, machine)
         counts[key] = counts.get(key, 0) + 1
 
     if not counts:
         return [], {}
 
     by_bean = {}
-    for (bean, r_date, machine), cnt in counts.items():
-        by_bean.setdefault(bean, []).append((r_date, machine, cnt))
+    for (bean, dt, machine), cnt in counts.items():
+        by_bean.setdefault(bean, []).append((dt, machine, cnt))
 
-    beans = sorted(by_bean.keys())
+    beans = sorted(by_bean.keys(), key=_bean_sort_key)
     index_map = {}
-    for bean in beans:
-        items = sorted(by_bean[bean], key=lambda x: (x[0], x[1]), reverse=True)
+    for bean_name in beans:
+        entries = by_bean[bean_name]
+        entries.sort(key=lambda x: (_date_sort_value(x[0]), x[1]))
         options = []
         meta_by_label = {}
-        for r_date, machine, cnt in items:
+        for dt, machine, cnt in entries:
             suffix = f" · 총 {cnt}배치 합본" if cnt > 1 else ""
-            label = f"{r_date} | {bean} ({machine}){suffix}"
+            label = f"{dt} | {bean_name} ({machine}){suffix}"
             options.append(label)
-            meta_by_label[label] = (r_date, machine)
-        index_map[bean] = (options, meta_by_label)
+            meta_by_label[label] = (dt, machine)
+        index_map[bean_name] = (options, meta_by_label)
 
     return beans, index_map
 
@@ -114,8 +140,7 @@ def render_tasting_input_tab(
     recipe_summary = ""
     if method == "커핑":
         with st.container(border=True):
-            with st.expander("☕ 기본 커핑 진행 방법 (클릭해서 열기)", expanded=False):
-                st.markdown(CUPPING_GUIDE_TEXT)
+            st.markdown(CUPPING_GUIDE_TEXT)
             recipe_summary = st.text_input(
                 "커핑 메모 / 비율 조건 (선택)",
                 placeholder="예: 12g / 200ml / 94°C / 4분 브레이크",
