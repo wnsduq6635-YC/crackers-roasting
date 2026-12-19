@@ -530,6 +530,11 @@ def render_tasting_review_tab(tasting_df, *args, **kwargs):
         st.info("선택한 필터 조건에 맞는 리뷰가 없습니다.")
         return
 
+    # 같은 원두끼리 나란히 비교할 수 있도록 원두 -> 작성자 순 정렬
+    sort_cols = [c for c in ("원두", "작성자") if c in filtered.columns]
+    if sort_cols:
+        filtered = filtered.sort_values(by=sort_cols, kind="stable")
+
     # 상단 요약 KPI 3단
     total_cnt = len(filtered)
     avg_series = (
