@@ -1,4 +1,5 @@
 from datetime import date
+import html
 import json
 import urllib.request
 import urllib.error
@@ -9,6 +10,270 @@ try:
     import config_and_sheets as cfg
 except Exception:
     cfg = None
+
+
+def _inject_lab_css():
+    st.markdown(
+        """
+        <style>
+          @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&display=swap');
+
+          .stApp {
+            background-color: #0B0E14;
+            color: #E6EDF3;
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+          }
+          .block-container {
+            padding-top: 1.4rem !important;
+            padding-bottom: 2rem !important;
+            max-width: 1440px;
+          }
+
+          /* 상단 탭 네비게이션 */
+          .stTabs [data-baseweb="tab-list"] {
+            gap: 6px;
+            background-color: #0F141D;
+            padding: 5px;
+            border-radius: 10px;
+            border: 1px solid #1E2633;
+          }
+          .stTabs [data-baseweb="tab"] {
+            height: 36px;
+            border-radius: 7px;
+            padding: 0 14px;
+            font-size: 0.85rem;
+            font-weight: 500;
+            color: #8B949E;
+            background-color: transparent;
+            border: none;
+          }
+          .stTabs [aria-selected="true"] {
+            background-color: #182230 !important;
+            color: #10B981 !important;
+            border: 1px solid rgba(16, 185, 129, 0.35) !important;
+            font-weight: 600 !important;
+          }
+          .stTabs [data-baseweb="tab-highlight"] {
+            display: none;
+          }
+
+          /* 입력/필터 컨트롤 */
+          div[data-baseweb="select"] > div,
+          .stTextInput > div > div > input,
+          .stTextArea textarea,
+          .stNumberInput input,
+          .stDateInput input {
+            background-color: #131822 !important;
+            border: 1px solid #232A36 !important;
+            border-radius: 8px !important;
+            color: #E6EDF3 !important;
+            font-size: 0.86rem !important;
+          }
+
+          /* 섹션 헤더 */
+          .lab-header {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            margin: 4px 0 14px 0;
+          }
+          .lab-title {
+            font-size: 1.25rem;
+            font-weight: 700;
+            color: #F0F6FC;
+            letter-spacing: -0.01em;
+          }
+          .lab-subbadge {
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 0.70rem;
+            color: #8B949E;
+            background: #131822;
+            border: 1px solid #232A36;
+            padding: 3px 8px;
+            border-radius: 6px;
+            letter-spacing: 0.04em;
+          }
+
+          /* 상단 KPI 요약 카드 */
+          .kpi-card {
+            background: #131822;
+            border: 1px solid #232A36;
+            border-radius: 10px;
+            padding: 13px 18px;
+          }
+          .kpi-label {
+            font-size: 0.74rem;
+            color: #8B949E;
+            letter-spacing: 0.03em;
+            margin-bottom: 4px;
+          }
+          .kpi-value {
+            font-family: 'JetBrains Mono', monospace;
+            font-variant-numeric: tabular-nums;
+            font-size: 1.45rem;
+            font-weight: 700;
+            color: #F0F6FC;
+          }
+
+          /* 2단 벤토 리뷰 카드 */
+          .lab-card {
+            background: #131822;
+            border: 1px solid #232A36;
+            border-radius: 12px;
+            padding: 18px 20px;
+            margin-bottom: 14px;
+            transition: border-color 0.15s ease;
+          }
+          .lab-card:hover {
+            border-color: #364152;
+          }
+          .lab-card-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+            gap: 12px;
+            padding-bottom: 12px;
+            margin-bottom: 12px;
+            border-bottom: 1px solid #1E2633;
+          }
+          .bean-title {
+            font-size: 1.06rem;
+            font-weight: 700;
+            color: #F0F6FC;
+            margin-bottom: 6px;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            flex-wrap: wrap;
+          }
+          .meta-badge {
+            font-size: 0.71rem;
+            font-weight: 600;
+            padding: 2px 8px;
+            border-radius: 5px;
+            background: #1C2431;
+            border: 1px solid #2B3545;
+            color: #9FB1C8;
+          }
+          .meta-sub {
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 0.75rem;
+            color: #7D8590;
+          }
+          .score-box {
+            text-align: right;
+            min-width: 72px;
+            flex-shrink: 0;
+          }
+          .score-label {
+            font-size: 0.68rem;
+            color: #7D8590;
+            margin-bottom: 2px;
+          }
+          .score-num {
+            font-family: 'JetBrains Mono', monospace;
+            font-variant-numeric: tabular-nums;
+            font-size: 1.85rem;
+            font-weight: 700;
+            line-height: 1.05;
+          }
+          .score-high { color: #10B981; }
+          .score-mid  { color: #F59E0B; }
+          .score-low  { color: #F43F5E; }
+
+          /* 세그먼트 점수 바 */
+          .metric-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            margin-bottom: 7px;
+            font-size: 0.82rem;
+          }
+          .metric-name {
+            color: #9FB1C8;
+            width: 118px;
+            flex-shrink: 0;
+          }
+          .seg-wrap {
+            display: flex;
+            gap: 3px;
+            flex: 1;
+            max-width: 210px;
+            margin: 0 12px;
+          }
+          .seg-bar {
+            height: 10px;
+            flex: 1;
+            border-radius: 2px;
+            background: #1F2937;
+          }
+          .seg-on-high { background: #10B981; }
+          .seg-on-mid  { background: #F59E0B; }
+          .seg-on-low  { background: #64748B; }
+          .metric-val {
+            font-family: 'JetBrains Mono', monospace;
+            font-variant-numeric: tabular-nums;
+            font-weight: 600;
+            color: #E6EDF3;
+            width: 34px;
+            text-align: right;
+          }
+
+          /* 맛태그 뱃지 */
+          .tag-section {
+            margin: 12px 0 4px 0;
+            padding-top: 10px;
+            border-top: 1px dashed #1E2633;
+          }
+          .tag-heading {
+            font-size: 0.72rem;
+            color: #7D8590;
+            margin-bottom: 6px;
+          }
+          .flavor-pill {
+            display: inline-block;
+            background: rgba(16, 185, 129, 0.10);
+            border: 1px solid rgba(16, 185, 129, 0.30);
+            color: #6EE7B7;
+            padding: 2px 9px;
+            border-radius: 999px;
+            font-size: 0.74rem;
+            margin: 2px 4px 2px 0;
+          }
+          .flavor-pill-amber {
+            background: rgba(245, 158, 11, 0.10);
+            border: 1px solid rgba(245, 158, 11, 0.32);
+            color: #FCD34D;
+          }
+
+          /* 팀원 피드백 블록 */
+          .fb-block {
+            margin-top: 10px;
+            padding-top: 10px;
+            border-top: 1px solid #1E2633;
+            font-size: 0.84rem;
+            line-height: 1.55;
+          }
+          .fb-item {
+            margin-bottom: 8px;
+          }
+          .fb-item:last-child {
+            margin-bottom: 0;
+          }
+          .fb-title {
+            font-weight: 600;
+            font-size: 0.75rem;
+            color: #8B949E;
+            margin-bottom: 2px;
+          }
+          .fb-text {
+            color: #D1D9E0;
+            white-space: pre-wrap;
+          }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
 
 
 def _clean_text(val) -> str:
@@ -57,8 +322,123 @@ def _post_tasting_payload(payload: dict) -> tuple[bool, str]:
         return False, f"전송 오류: {e}"
 
 
+def _build_segment_bar(label: str, val: float) -> str:
+    filled = max(0, min(10, int(round(val))))
+    if val >= 7.5:
+        on_cls = "seg-on-high"
+    elif val >= 5.0:
+        on_cls = "seg-on-mid"
+    else:
+        on_cls = "seg-on-low"
+
+    segs = "".join(
+        f'<span class="seg-bar {on_cls if i < filled else ""}"></span>'
+        for i in range(10)
+    )
+    return (
+        f'<div class="metric-row">'
+        f'<span class="metric-name">{html.escape(label)}</span>'
+        f'<div class="seg-wrap">{segs}</div>'
+        f'<span class="metric-val">{val:.1f}</span>'
+        f"</div>"
+    )
+
+
+def _render_review_card_html(row: pd.Series) -> str:
+    bean = html.escape(_clean_text(row.get("원두")) or "원두 미상")
+    method = _clean_text(row.get("추출방식"))
+    machine = _clean_text(row.get("머신"))
+    roast_date = html.escape(_clean_text(row.get("로스팅날짜")) or "-")
+    degas = _clean_text(row.get("디개싱일수"))
+    author = html.escape(_clean_text(row.get("작성자")) or "익명")
+    avg_score = _to_float(row.get("평균점수"), 0.0)
+
+    if avg_score >= 7.0:
+        score_cls, pill_cls = "score-high", "flavor-pill"
+    elif avg_score >= 5.5:
+        score_cls, pill_cls = "score-mid", "flavor-pill flavor-pill-amber"
+    else:
+        score_cls, pill_cls = "score-low", "flavor-pill flavor-pill-amber"
+
+    badges = ""
+    if method:
+        badges += f'<span class="meta-badge">{html.escape(method)}</span>'
+    if machine:
+        badges += f'<span class="meta-badge">{html.escape(machine)}</span>'
+
+    degas_text = f"디개싱 {html.escape(degas)}일차" if degas else "디개싱 -"
+    meta_line = f"로스팅 {roast_date} · {degas_text} · 작성자 {author}"
+
+    metric_items = [
+        ("산미 (Acidity)", _to_float(row.get("산미"), 0.0)),
+        ("단맛 (Sweetness)", _to_float(row.get("단맛"), 0.0)),
+        ("바디 (Body)", _to_float(row.get("바디"), 0.0)),
+        ("후미 (Aftertaste)", _to_float(row.get("후미"), 0.0)),
+    ]
+    bars_html = "".join(_build_segment_bar(lbl, v) for lbl, v in metric_items)
+
+    raw_tags = _clean_text(row.get("맛태그"))
+    tags_html = ""
+    if raw_tags:
+        tags = [
+            t.strip()
+            for t in raw_tags.replace("#", "").replace("/", ",").split(",")
+            if t.strip()
+        ]
+        if tags:
+            pills = "".join(
+                f'<span class="{pill_cls}">{html.escape(t)}</span>' for t in tags
+            )
+            tags_html = (
+                f'<div class="tag-section">'
+                f'<div class="tag-heading">맛태그</div>'
+                f"{pills}"
+                f"</div>"
+            )
+
+    fb_fields = [
+        ("좋은 점", _clean_text(row.get("좋은점"))),
+        ("아쉬운 점", _clean_text(row.get("아쉬운점"))),
+        ("더 발현됐으면 하는 점", _clean_text(row.get("더발현됐으면하는점"))),
+    ]
+    fb_items = [
+        f'<div class="fb-item">'
+        f'<div class="fb-title">• {title}</div>'
+        f'<div class="fb-text">{html.escape(text)}</div>'
+        f"</div>"
+        for title, text in fb_fields
+        if text
+    ]
+    fb_html = f'<div class="fb-block">{"".join(fb_items)}</div>' if fb_items else ""
+
+    return f"""
+    <div class="lab-card">
+      <div class="lab-card-header">
+        <div>
+          <div class="bean-title">{bean} {badges}</div>
+          <div class="meta-sub">{meta_line}</div>
+        </div>
+        <div class="score-box">
+          <div class="score-label">평균 점수</div>
+          <div class="score-num {score_cls}">{avg_score:.2f}</div>
+        </div>
+      </div>
+      {bars_html}
+      {tags_html}
+      {fb_html}
+    </div>
+    """
+
+
 def render_tasting_input_tab(roast_df=None, *args, **kwargs):
-    st.subheader("📝 테이스팅 기록 입력")
+    _inject_lab_css()
+    st.markdown(
+        '<div class="lab-header">'
+        '<span class="lab-title">테이스팅 기록 입력</span>'
+        '<span class="lab-subbadge">TASTING LOG INPUT</span>'
+        "</div>",
+        unsafe_allow_html=True,
+    )
 
     bean_options = []
     if isinstance(roast_df, pd.DataFrame) and not roast_df.empty:
@@ -155,7 +535,14 @@ def render_tasting_input_tab(roast_df=None, *args, **kwargs):
 
 
 def render_tasting_review_tab(tasting_df, *args, **kwargs):
-    st.subheader("💬 팀 테이스팅 리뷰")
+    _inject_lab_css()
+    st.markdown(
+        '<div class="lab-header">'
+        '<span class="lab-title">팀 테이스팅 리뷰</span>'
+        '<span class="lab-subbadge">TEAM TASTING REVIEWS</span>'
+        "</div>",
+        unsafe_allow_html=True,
+    )
 
     if tasting_df is None or not isinstance(tasting_df, pd.DataFrame) or tasting_df.empty:
         st.info("표시할 테이스팅 데이터가 없습니다.")
@@ -198,68 +585,41 @@ def render_tasting_review_tab(tasting_df, *args, **kwargs):
     if sel_author != "전체" and "작성자" in filtered.columns:
         filtered = filtered[filtered["작성자"].astype(str) == sel_author]
 
-    st.divider()
-
     if filtered.empty:
         st.info("선택한 필터 조건에 맞는 리뷰가 없습니다.")
         return
 
-    for _, row in filtered.iterrows():
-        bean = _clean_text(row.get("원두")) or "원두 미상"
-        method = _clean_text(row.get("추출방식")) or "-"
-        machine = _clean_text(row.get("머신")) or "-"
-        roast_date = _clean_text(row.get("로스팅날짜")) or "-"
-        degas = _clean_text(row.get("디개싱일수")) or "-"
-        author = _clean_text(row.get("작성자")) or "익명"
-        avg_score = _to_float(row.get("평균점수"), 0.0)
+    # 상단 요약 KPI 3단
+    total_cnt = len(filtered)
+    avg_series = pd.to_numeric(filtered["평균점수"], errors="coerce").dropna() if "평균점수" in filtered.columns else pd.Series(dtype=float)
+    avg_score = f"{avg_series.mean():.2f}" if not avg_series.empty else "-"
+    unique_beans = filtered["원두"].nunique() if "원두" in filtered.columns else "-"
 
-        with st.container(border=True):
-            h_l, h_r = st.columns([3.5, 1])
-            with h_l:
-                st.markdown(
-                    f"**{bean}** "
-                    f"<span style='background:#e8f0fe;color:#1967d2;padding:2px 8px;border-radius:10px;font-size:0.8em;'>{method}</span> "
-                    f"<span style='background:#f1f3f4;color:#5f6368;padding:2px 8px;border-radius:10px;font-size:0.8em;'>{machine}</span>",
-                    unsafe_allow_html=True,
-                )
-                st.caption(f"로스팅 {roast_date} · 디개싱 {degas}일차 · 작성자 **{author}**")
-            with h_r:
-                st.metric("평균", f"{avg_score:.2f}")
+    st.markdown("<div style='height:8px;'></div>", unsafe_allow_html=True)
+    k1, k2, k3 = st.columns(3, gap="medium")
+    k1.markdown(
+        f'<div class="kpi-card"><div class="kpi-label">표시된 테이스팅</div>'
+        f'<div class="kpi-value">{total_cnt}건</div></div>',
+        unsafe_allow_html=True,
+    )
+    k2.markdown(
+        f'<div class="kpi-card"><div class="kpi-label">평균 스코어</div>'
+        f'<div class="kpi-value" style="color:#10B981;">{avg_score}</div></div>',
+        unsafe_allow_html=True,
+    )
+    k3.markdown(
+        f'<div class="kpi-card"><div class="kpi-label">대상 원두 수</div>'
+        f'<div class="kpi-value">{unique_beans}종</div></div>',
+        unsafe_allow_html=True,
+    )
+    st.markdown("<div style='height:14px;'></div>", unsafe_allow_html=True)
 
-            st.markdown("---")
-
-            s_col, t_col = st.columns([1, 1.3])
-            with s_col:
-                for label in ["산미", "단맛", "바디", "후미"]:
-                    val = _to_float(row.get(label), 0.0)
-                    ratio = min(max(val / 10.0, 0.0), 1.0)
-                    st.progress(ratio, text=f"{label}: {val:.1f}")
-            with t_col:
-                st.markdown("**맛태그**")
-                raw_tags = _clean_text(row.get("맛태그"))
-                if raw_tags:
-                    tags = [t.strip() for t in raw_tags.replace("/", ",").split(",") if t.strip()]
-                    chips = "".join(
-                        f"<span style='display:inline-block;background:#f0f2f6;color:#222;"
-                        f"padding:3px 9px;border-radius:12px;margin:2px 4px 2px 0;font-size:0.85em;'>{t}</span>"
-                        for t in tags
-                    )
-                    st.markdown(chips, unsafe_allow_html=True)
-                else:
-                    st.caption("등록된 맛태그 없음")
-
-            good = _clean_text(row.get("좋은점"))
-            bad = _clean_text(row.get("아쉬운점"))
-            wish = _clean_text(row.get("더발현됐으면하는점"))
-            if good or bad or wish:
-                st.markdown("---")
-                f1, f2, f3 = st.columns(3)
-                with f1:
-                    st.markdown("**좋은 점**")
-                    st.write(good or "-")
-                with f2:
-                    st.markdown("**아쉬운 점**")
-                    st.write(bad or "-")
-                with f3:
-                    st.markdown("**더 발현됐으면 하는 점**")
-                    st.write(wish or "-")
+    # PC 2단 벤토 그리드
+    rows = [row for _, row in filtered.iterrows()]
+    for i in range(0, len(rows), 2):
+        col_left, col_right = st.columns(2, gap="medium")
+        with col_left:
+            st.markdown(_render_review_card_html(rows[i]), unsafe_allow_html=True)
+        if i + 1 < len(rows):
+            with col_right:
+                st.markdown(_render_review_card_html(rows[i + 1]), unsafe_allow_html=True)
