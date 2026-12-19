@@ -8,7 +8,23 @@ col_map = {
     "디개싱일": "디개싱일수",
     "코멘트": "좋은점",
 }
-tasting_df = tasting_df.rename(columns=col_map).copy()
+def render_tasting_review_tab(tasting_df):  # 기존 함수명/인자명 유지
+    import pandas as pd
+    import streamlit as st
+
+    st.subheader("💬 팀 테이스팅 리뷰")
+
+    if tasting_df is None or tasting_df.empty:
+        st.info("표시할 테이스팅 데이터가 없습니다.")
+        return
+
+    col_map = {
+        "디개싱일": "디개싱일수",
+        "코멘트": "좋은점",
+    }
+    tasting_df = tasting_df.rename(columns=col_map).copy()
+
+    # ... 아래부터는 기존 카드 렌더링 코드 ...
 
 if tasting_df.empty:
     st.info("표시할 테이스팅 데이터가 없습니다.")
