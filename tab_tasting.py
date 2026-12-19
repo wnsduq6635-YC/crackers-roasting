@@ -12,63 +12,11 @@ except Exception:
     cfg = None
 
 
-def _inject_lab_css():
+def _inject_review_css():
     st.markdown(
         """
         <style>
           @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&display=swap');
-
-          .stApp {
-            background-color: #0B0E14;
-            color: #E6EDF3;
-            font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
-          }
-          .block-container {
-            padding-top: 1.4rem !important;
-            padding-bottom: 2rem !important;
-            max-width: 1440px;
-          }
-
-          /* 상단 탭 네비게이션 */
-          .stTabs [data-baseweb="tab-list"] {
-            gap: 6px;
-            background-color: #0F141D;
-            padding: 5px;
-            border-radius: 10px;
-            border: 1px solid #1E2633;
-          }
-          .stTabs [data-baseweb="tab"] {
-            height: 36px;
-            border-radius: 7px;
-            padding: 0 14px;
-            font-size: 0.85rem;
-            font-weight: 500;
-            color: #8B949E;
-            background-color: transparent;
-            border: none;
-          }
-          .stTabs [aria-selected="true"] {
-            background-color: #182230 !important;
-            color: #10B981 !important;
-            border: 1px solid rgba(16, 185, 129, 0.35) !important;
-            font-weight: 600 !important;
-          }
-          .stTabs [data-baseweb="tab-highlight"] {
-            display: none;
-          }
-
-          /* 입력/필터 컨트롤 */
-          div[data-baseweb="select"] > div,
-          .stTextInput > div > div > input,
-          .stTextArea textarea,
-          .stNumberInput input,
-          .stDateInput input {
-            background-color: #131822 !important;
-            border: 1px solid #232A36 !important;
-            border-radius: 8px !important;
-            color: #E6EDF3 !important;
-            font-size: 0.86rem !important;
-          }
 
           /* 섹션 헤더 */
           .lab-header {
@@ -431,14 +379,7 @@ def _render_review_card_html(row: pd.Series) -> str:
 
 
 def render_tasting_input_tab(roast_df=None, *args, **kwargs):
-    _inject_lab_css()
-    st.markdown(
-        '<div class="lab-header">'
-        '<span class="lab-title">테이스팅 기록 입력</span>'
-        '<span class="lab-subbadge">TASTING LOG INPUT</span>'
-        "</div>",
-        unsafe_allow_html=True,
-    )
+    st.subheader("📝 테이스팅 기록 입력")
 
     bean_options = []
     if isinstance(roast_df, pd.DataFrame) and not roast_df.empty:
@@ -535,7 +476,7 @@ def render_tasting_input_tab(roast_df=None, *args, **kwargs):
 
 
 def render_tasting_review_tab(tasting_df, *args, **kwargs):
-    _inject_lab_css()
+    _inject_review_css()
     st.markdown(
         '<div class="lab-header">'
         '<span class="lab-title">팀 테이스팅 리뷰</span>'
@@ -591,7 +532,11 @@ def render_tasting_review_tab(tasting_df, *args, **kwargs):
 
     # 상단 요약 KPI 3단
     total_cnt = len(filtered)
-    avg_series = pd.to_numeric(filtered["평균점수"], errors="coerce").dropna() if "평균점수" in filtered.columns else pd.Series(dtype=float)
+    avg_series = (
+        pd.to_numeric(filtered["평균점수"], errors="coerce").dropna()
+        if "평균점수" in filtered.columns
+        else pd.Series(dtype=float)
+    )
     avg_score = f"{avg_series.mean():.2f}" if not avg_series.empty else "-"
     unique_beans = filtered["원두"].nunique() if "원두" in filtered.columns else "-"
 
