@@ -236,6 +236,98 @@ def _to_float(val, default=0.0) -> float:
     return default if pd.isna(num) else float(num)
 
 
+def _sort_korean_first(values: list[str]) -> list[str]:
+    def _key(s: str):
+        has_ko = any("\uac00" <= ch <= "\ud7a3" for ch in s)
+        return (0 if has_ko else 1, s.lower())
+
+    return sorted(values, key=_key)
+
+
+def _join_selection(pills_val, extra_text: str = "") -> str:
+    items = []
+    if isinstance(pills_val, list):
+        items.extend([str(x).strip() for x in pills_val if str(x).strip()])
+    elif isinstance(pills_val, str) and pills_val.strip():
+        items.append(pills_val.strip())
+    if extra_text and extra_text.strip():
+        items.append(extra_text.strip())
+    return ", ".join(dict.fromkeys(items))
+
+
+def _find_col(df: pd.DataFrame, candidates: tuple[str, ...]) -> str | None:
+    lower_map = {str(c).strip().lower(): c for c in df.columns}
+    for cand in candidates:
+        if cand in df.columns:
+            return cand
+        hit = lower_map.get(cand.lower())
+        if hit is not None:
+            return hit
+    return None
+
+
+def _parse_roast_date(val) -> date | None:
+    if val is None or (isinstance(val, float) and pd.isna(val)):
+        return None
+    if isinstance(val, date):
+        return val
+    parsed = pd.to_datetime(val, errors="coerce")
+    if pd.isna(parsed):
+        return None
+    return parsed.date()
+
+
+def _build_batch_options(roast_df: pd.DataFrame | None, selected_bean: str) -> list[dict]:
+    if not isinstance(roast_df, pd.DataFrame) or roast_df.empty:
+        return []
+
+    bean_col = _find_col(roast_df, ("원두", "원두명", "bean", "bean_name"))
+    date_col = _find_col(roast_df, ("로스팅날짜", "로스팅일", "날짜", "roast_date", "date"))
+    batch_col = _find_col(roast_df, ("배치", "배치번호", "차수", "batch", "batch_no"))
+    time_col = _find_col(roast_df, ("시간", "로스팅시간", "시각", "time"))
+    memo_col = _find_col(roast_df, ("메모", "업로드메모", "비고", "note", "memo"))
+
+    if bean_col is None or date_col is None:
+        return []
+
+    sub = roast_df[roast_df[bean_col].map(_clean_text) == selected_bean].copy()
+    if sub.empty:
+        return []
+
+    records = []
+    for idx, (_, r) in enumerate(sub.iterrows(), start=1):
+        r_date = _parse_roast_date(r.get(date_col))
+        if r_date is None:
+            continue
+
+        batch_raw = _clean_text(r.get(batch_col)) if batch_col else ""
+        time_raw = _clean_text(r.get(time_col)) if time_col else ""
+        memo_raw = _clean_text(r.get(memo_col)) if memo_col else ""
+
+        parts = [r_date.isoformat()]
+        if batch_raw:
+            parts.append(batch_raw if batch_raw.startswith("#") else f"#{batch_raw}")
+        else:
+            parts.append(f"#{idx}")
+        if time_raw:
+            parts.append(time_raw[:5])
+        if memo_raw:
+            parts.append(memo_raw[:14])
+
+        label = " · ".join(parts)
+        records.append({"label": label, "date": r_date})
+
+    records.sort(key=lambda x: (x["date"], x["label"]), reverse=True)
+
+    seen = set()
+    unique_records = []
+    for item in records:
+        if item["label"] not in seen:
+            seen.add(item["label"])
+            unique_records.append(item)
+    return unique_records
+
+
 def _get_web_app_url() -> str:
     if cfg is not None:
         for attr in ("WEB_APP_URL", "APPS_SCRIPT_URL", "TASTING_WEB_APP_URL"):
@@ -380,96 +472,135 @@ def _render_review_card_html(row: pd.Series) -> str:
 
 def render_tasting_input_tab(roast_df=None, *args, **kwargs):
     st.subheader("📝 테이스팅 기록 입력")
+    st.caption("스마트폰·PC 모두 키보드 없이 터치 선택만으로 입력할 수 있습니다.")
+
+    team_members = ["준엽", "홍석", "바리스타A", "바리스타B"]
+    method_options = ["커핑", "에스프레소", "드립"]
+    flavor_tags = [
+        "자스민", "꽃향", "복숭아", "감귤", "베리", "사과",
+        "꿀", "카라멜", "초콜릿", "견과류", "스파이스", "클린컵",
+    ]
+    good_presets = ["밸런스 좋음", "단맛 깔끔", "향기 선명", "바디감 적절", "후미 길고 깨끗"]
+    bad_presets = ["산미 튐", "약간 떫음", "바디 가벼움", "여운 짧음", "과추출 느낌"]
+    wish_presets = ["단맛 강화", "클린컵 향상", "복합성 증가", "바디 밀도 업", "후미 연장"]
 
     bean_options = []
     if isinstance(roast_df, pd.DataFrame) and not roast_df.empty:
-        for col in ("원두", "원두명", "bean", "bean_name"):
-            if col in roast_df.columns:
-                bean_options = sorted(
-                    {
-                        _clean_text(v)
-                        for v in roast_df[col].dropna().tolist()
-                        if _clean_text(v)
-                    }
-                )
-                break
+        bean_col = _find_col(roast_df, ("원두", "원두명", "bean", "bean_name"))
+        if bean_col is not None:
+            raw_beans = {
+                _clean_text(v)
+                for v in roast_df[bean_col].dropna().tolist()
+                if _clean_text(v)
+            }
+            bean_options = _sort_korean_first(list(raw_beans))
 
-    with st.form("tasting_input_form", clear_on_submit=False):
-        c1, c2, c3 = st.columns([2, 1, 1])
-        with c1:
-            if bean_options:
-                bean_choice = st.selectbox("원두 선택", bean_options + ["직접 입력"])
-                bean_custom = st.text_input("직접 입력 (선택 시 사용)", placeholder="예: 에티오피아 구지")
-                bean = bean_custom.strip() if bean_choice == "직접 입력" else bean_choice
-            else:
-                bean = st.text_input("원두명", placeholder="예: 리허설 / 에티오피아 구지")
-        with c2:
-            method = st.selectbox("추출 방식", ["드립(푸어오버)", "에스프레소", "커핑", "콜드브루"])
-        with c3:
-            machine = st.text_input("머신 / 드리퍼", placeholder="예: V60, 라마르조코")
+    # 1. 작성자
+    author = st.selectbox("1. 작성자", team_members, key="tasting_author_sel")
 
-        c4, c5, c6 = st.columns(3)
-        with c4:
-            roast_date = st.date_input("로스팅 날짜", value=date.today())
-        with c5:
-            degas_days = st.number_input("디개싱 일수", min_value=0, max_value=365, value=3, step=1)
-        with c6:
-            author = st.text_input("작성자", placeholder="예: 준엽, 홍석")
+    # 2. 원두
+    if bean_options:
+        bean = st.selectbox("2. 원두", bean_options, key="tasting_bean_sel")
+    else:
+        bean = st.selectbox("2. 원두", ["리허설", "커튼콜", "더블캐스트"], key="tasting_bean_fallback")
 
-        st.markdown("**관능 점수 (0.0 ~ 10.0)**")
-        s1, s2, s3, s4 = st.columns(4)
-        with s1:
-            acidity = st.slider("산미", 0.0, 10.0, 7.0, 0.5)
-        with s2:
-            sweetness = st.slider("단맛", 0.0, 10.0, 7.0, 0.5)
-        with s3:
-            body = st.slider("바디", 0.0, 10.0, 7.0, 0.5)
-        with s4:
-            aftertaste = st.slider("후미", 0.0, 10.0, 7.0, 0.5)
+    # 3. 로스팅 날짜(배치 선택 + 꼬리표) & 4. 디개싱 기간(자동 계산)
+    batch_items = _build_batch_options(roast_df, bean)
+    c_batch, c_degas = st.columns([2, 1])
 
-        tags = st.text_input("맛태그 (쉼표로 구분)", placeholder="예: 자스민, 복숭아, 꿀, 클린컵")
+    with c_batch:
+        if batch_items:
+            labels = [b["label"] for b in batch_items]
+            selected_label = st.selectbox(
+                "3. 로스팅 배치 선택",
+                labels,
+                key=f"tasting_batch_sel_{bean}",
+            )
+            chosen = next((b for b in batch_items if b["label"] == selected_label), batch_items[0])
+            roast_date = chosen["date"]
+            batch_label = chosen["label"]
+        else:
+            roast_date = date.today()
+            batch_label = f"{roast_date.isoformat()} · 기록없음"
+            st.caption("3. 로스팅 배치: 아티산 기록이 없어 오늘 날짜 기준으로 계산합니다.")
 
-        f1, f2, f3 = st.columns(3)
-        with f1:
-            good = st.text_area("좋은 점", height=90)
-        with f2:
-            bad = st.text_area("아쉬운 점", height=90)
-        with f3:
-            wish = st.text_area("더 발현됐으면 하는 점", height=90)
+    degas_days = max(0, (date.today() - roast_date).days)
+    with c_degas:
+        st.metric("4. 디개싱 기간 (자동)", f"{degas_days}일차")
 
-        submitted = st.form_submit_button("테이스팅 저장", type="primary", use_container_width=True)
+    # 5. 추출 방식 (3가지 고정)
+    method = (
+        st.pills(
+            "5. 추출 방식",
+            method_options,
+            default="드립",
+            key="tasting_method_pills",
+        )
+        or "드립"
+    )
 
-    if submitted:
-        if not bean:
-            st.warning("원두명을 입력해 주세요.")
-            return
-        if not author.strip():
-            st.warning("작성자를 입력해 주세요.")
-            return
+    # 6. 관능 점수
+    st.markdown("**6. 관능 점수 (0.0 ~ 10.0)**")
+    s1, s2, s3, s4 = st.columns(4)
+    with s1:
+        acidity = st.slider("산미", 0.0, 10.0, 7.0, 0.5, key="tasting_acidity")
+    with s2:
+        sweetness = st.slider("단맛", 0.0, 10.0, 7.0, 0.5, key="tasting_sweetness")
+    with s3:
+        body = st.slider("바디", 0.0, 10.0, 7.0, 0.5, key="tasting_body")
+    with s4:
+        aftertaste = st.slider("후미", 0.0, 10.0, 7.0, 0.5, key="tasting_aftertaste")
 
+    # 7. 맛태그
+    selected_tags = st.pills(
+        "7. 맛태그 (여러 개 선택 가능)",
+        flavor_tags,
+        selection_mode="multi",
+        key="tasting_tags_pills",
+    )
+
+    # 8. 좋은 점 / 아쉬운 점 / 더 발현됐으면 하는 점
+    good_pills = st.pills("8-1. 좋은 점", good_presets, selection_mode="multi", key="tasting_good_pills")
+    with st.expander("좋은 점 메모 추가 (선택)"):
+        good_extra = st.text_input("추가 메모", key="tasting_good_extra", label_visibility="collapsed")
+
+    bad_pills = st.pills("8-2. 아쉬운 점", bad_presets, selection_mode="multi", key="tasting_bad_pills")
+    with st.expander("아쉬운 점 메모 추가 (선택)"):
+        bad_extra = st.text_input("추가 메모", key="tasting_bad_extra", label_visibility="collapsed")
+
+    wish_pills = st.pills(
+        "8-3. 더 발현됐으면 하는 점",
+        wish_presets,
+        selection_mode="multi",
+        key="tasting_wish_pills",
+    )
+    with st.expander("더 발현됐으면 하는 점 메모 추가 (선택)"):
+        wish_extra = st.text_input("추가 메모", key="tasting_wish_extra", label_visibility="collapsed")
+
+    if st.button("테이스팅 저장", type="primary", use_container_width=True, key="tasting_save_btn"):
         avg_score = round((acidity + sweetness + body + aftertaste) / 4.0, 2)
         payload = {
             "action": "add_tasting",
             "sheet": "tasting",
+            "작성자": author,
             "원두": bean,
-            "추출방식": method,
-            "머신": machine.strip(),
             "로스팅날짜": roast_date.isoformat(),
+            "배치라벨": batch_label,
             "디개싱일수": int(degas_days),
-            "작성자": author.strip(),
+            "추출방식": method,
             "산미": float(acidity),
             "단맛": float(sweetness),
             "바디": float(body),
             "후미": float(aftertaste),
             "평균점수": avg_score,
-            "맛태그": tags.strip(),
-            "좋은점": good.strip(),
-            "아쉬운점": bad.strip(),
-            "더발현됐으면하는점": wish.strip(),
+            "맛태그": _join_selection(selected_tags),
+            "좋은점": _join_selection(good_pills, good_extra),
+            "아쉬운점": _join_selection(bad_pills, bad_extra),
+            "더발현됐으면하는점": _join_selection(wish_pills, wish_extra),
         }
         ok, msg = _post_tasting_payload(payload)
         if ok:
-            st.success(f"저장되었습니다. (평균 {avg_score:.2f})")
+            st.success(f"저장되었습니다. ({author} · {bean} · {batch_label} · {degas_days}일차 · 평균 {avg_score:.2f})")
             st.cache_data.clear()
         else:
             st.error(msg)
@@ -530,12 +661,10 @@ def render_tasting_review_tab(tasting_df, *args, **kwargs):
         st.info("선택한 필터 조건에 맞는 리뷰가 없습니다.")
         return
 
-    # 같은 원두끼리 나란히 비교할 수 있도록 원두 -> 작성자 순 정렬
     sort_cols = [c for c in ("원두", "작성자") if c in filtered.columns]
     if sort_cols:
         filtered = filtered.sort_values(by=sort_cols, kind="stable")
 
-    # 상단 요약 KPI 3단
     total_cnt = len(filtered)
     avg_series = (
         pd.to_numeric(filtered["평균점수"], errors="coerce").dropna()
@@ -564,7 +693,6 @@ def render_tasting_review_tab(tasting_df, *args, **kwargs):
     )
     st.markdown("<div style='height:14px;'></div>", unsafe_allow_html=True)
 
-    # PC 2단 벤토 그리드
     rows = [row for _, row in filtered.iterrows()]
     for i in range(0, len(rows), 2):
         col_left, col_right = st.columns(2, gap="medium")
