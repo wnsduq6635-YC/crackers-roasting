@@ -474,7 +474,7 @@ def render_tasting_input_tab(roast_df=None, *args, **kwargs):
     st.subheader("📝 테이스팅 기록 입력")
     st.caption("스마트폰·PC 모두 키보드 없이 터치 선택만으로 입력할 수 있습니다.")
 
-    team_members = ["준엽", "홍석", "바리스타A", "바리스타B"]
+    team_members = ["지은", "진형", "용원", "태훈", "지현", "준엽", "홍석", "성민",]
     method_options = ["커핑", "에스프레소", "드립"]
     flavor_tags = [
         "자스민", "꽃향", "복숭아", "감귤", "베리", "사과",
