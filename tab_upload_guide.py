@@ -9,6 +9,7 @@ from alog_parser import (
     parse_uploaded_alog,
     safe_float,
 )
+from charts_lab import csv_text_to_timeseries_df, make_roast_curve_figure
 from config_and_sheets import extract_bean_alias_map, post_to_sheets, sheet_to_df
 from ui_brand import render_filename_rule_box
 
@@ -191,12 +192,6 @@ def render_upload_tab(
                     st.success(f"✅ `{del_bean_sel}` 별칭 규칙이 삭제되었습니다.")
                     on_data_changed()
 
-    col1, col2 = st.columns(2)
-    with col1:
-        env_temp = st.number_input("실내 온도 (°C)", min_value=-10.0, max_value=50.0, value=21.0, step=0.5)
-    with col2:
-        env_humid = st.number_input("실내 습도 (%)", min_value=0.0, max_value=100.0, value=55.0, step=1.0)
-
     upload_memo = st.text_input("업로드 메모 (선택)", value="")
     uploaded_files = st.file_uploader(
         "로스팅 기록 파일(.alog)을 여러 개 끌어다 놓으세요 (프로밧/칼레이도 섞어 올려도 됩니다)",
@@ -232,7 +227,8 @@ def render_upload_tab(
             "중량": p["weight"],
             "배치순번": p["batch_num"],
             "투입 BT(°C)": p["charge_bt"],
-            "투입 AT(°C)": p["charge_at"],
+            "배출 BT(°C)": p["drop_bt"],
+            "DTR(%)": p["dtr_pct"],
             "프로밧 화력 패턴(수정가능)": p["preset_pattern"],
         }
         for p in parsed_list
@@ -246,10 +242,40 @@ def render_upload_tab(
             "머신": st.column_config.SelectboxColumn("머신 (수정 가능)", options=machine_tabs, required=True),
             "파일명": st.column_config.TextColumn(disabled=True),
             "투입 BT(°C)": st.column_config.NumberColumn(disabled=True),
-            "투입 AT(°C)": st.column_config.NumberColumn(disabled=True),
+            "배출 BT(°C)": st.column_config.NumberColumn(disabled=True),
+            "DTR(%)": st.column_config.NumberColumn(disabled=True),
         },
         key="upload_preview_editor",
     )
+
+    # 업로드 직후 로스팅 커브 미리보기 / 겹쳐 보기
+    with st.expander("📈 업로드 파일 로스팅 커브 미리보기 (클릭해서 열기)", expanded=True):
+        c_opt1, c_opt2, c_opt3 = st.columns(3)
+        with c_opt1:
+            show_at = st.checkbox("AT(배기온도) 표시", value=True, key="up_curve_at")
+        with c_opt2:
+            show_ror = st.checkbox("RoR 표시", value=True, key="up_curve_ror")
+        with c_opt3:
+            show_burner = st.checkbox("화력 변화 표시", value=True, key="up_curve_burner")
+
+        series_map = {}
+        for idx, p in enumerate(parsed_list):
+            row_edit = edited_df.iloc[idx]
+            pat = str(row_edit["프로밧 화력 패턴(수정가능)"]).strip()
+            lbl = f"{row_edit['원두']} {row_edit['배치순번'] or p['filename']}".strip()
+            if lbl in series_map:
+                lbl = f"{lbl} ({idx + 1})"
+            csv_txt = build_timeseries_csv(p["raw_data"], pat)
+            series_map[lbl] = csv_text_to_timeseries_df(csv_txt)
+
+        fig = make_roast_curve_figure(
+            series_map,
+            show_at=show_at,
+            show_ror=show_ror,
+            show_burner=show_burner,
+        )
+        if fig is not None:
+            st.plotly_chart(fig, use_container_width=True)
 
     if st.button("🚀 수치화 · 원본(.alog)/시계열 CSV 보관 및 구글 시트 저장", type="primary"):
         grouped_by_machine = {}
@@ -280,6 +306,7 @@ def render_upload_tab(
                     if not ctrl_summary_val and item["preset_pattern"]:
                         ctrl_summary_val = f"프리셋: {item['preset_pattern']}"
 
+                    # 기존 구글 시트 컬럼 정렬 유지를 위해 실내온도/습도 자리는 빈 문자열("")로 유지
                     rows_to_send.append([
                         item["filename"], item["roast_date"], item["bean_name"],
                         item["weight"], batch_num_val, item["title"],
@@ -287,7 +314,7 @@ def render_upload_tab(
                         item["fc_time"], item["fc_bt"], item["pre1c_pct"], item["pre1c_rise"],
                         item["drop_time"], item["drop_bt"], item["dev_time"], item["dtr_pct"],
                         item["dev_rise"], item["ror_tp_to_fc"], item["ror_dev"],
-                        env_temp, env_humid, linked_prev_drop_bt, "",
+                        "", "", linked_prev_drop_bt, "",
                         item["burner_react"], item["air_react"], item["drum_react"],
                         ctrl_summary_val, upload_memo, "", "",
                     ])
@@ -329,8 +356,8 @@ def render_guide_tab(
     df_tasting: pd.DataFrame,
     df_notes: pd.DataFrame,
 ):
-    st.subheader("오늘 환경·배치 순번 기반 레퍼런스 추천 (투입 BT·AT 기준)")
-    c1, c2, c3, c4, c5 = st.columns(5)
+    st.subheader("배치 순번 · 팀 평점 기반 레퍼런스 추천 (투입 BT·AT 기준)")
+    c1, c2, c3 = st.columns(3)
     with c1:
         g_machine = st.selectbox("머신", machine_tabs, index=0, key="g_machine")
     df_gm = sheet_to_df(sheets_data, g_machine)
@@ -339,10 +366,6 @@ def render_guide_tab(
     with c2:
         g_bean = st.selectbox("원두", bean_opts if bean_opts else ["데이터 없음"], key="g_bean")
     with c3:
-        g_temp = st.number_input("오늘 실내온도(°C)", value=21.0, step=0.5, key="g_temp")
-    with c4:
-        g_humid = st.number_input("오늘 실내습도(%)", value=55.0, step=1.0, key="g_humid")
-    with c5:
         g_batch = st.selectbox("예정 배치 순번", ["전체"] + [f"{i}번" for i in range(1, 11)], key="g_batch")
 
     if df_gm.empty or g_bean == "데이터 없음":
@@ -355,33 +378,29 @@ def render_guide_tab(
         if not batch_filtered.empty:
             sub = batch_filtered
 
-    if not df_tasting.empty and {"머신", "원두", "로스팅날짜", "평균점수"}.issubset(df_tasting.columns):
+    if not df_tasting.empty and {"원두", "로스팅날짜", "평균점수"}.issubset(df_tasting.columns):
         t_scores = df_tasting.copy()
         t_scores["평균점수_num"] = pd.to_numeric(t_scores["평균점수"], errors="coerce")
         t_scores["_gkey"] = (
-            t_scores["머신"].astype(str) + "|" +
             t_scores["원두"].astype(str) + "|" +
             t_scores["로스팅날짜"].astype(str)
         )
         group_score_map = t_scores.groupby("_gkey")["평균점수_num"].mean().round(2)
-        sub["_gkey"] = g_machine + "|" + sub["원두"].astype(str) + "|" + sub["날짜"].astype(str)
+        sub["_gkey"] = sub["원두"].astype(str) + "|" + sub["날짜"].astype(str)
         sub["팀평점"] = sub["_gkey"].map(group_score_map)
     else:
         sub["팀평점"] = None
 
-    sub["_t"] = pd.to_numeric(sub.get("실내온도(°C)"), errors="coerce").fillna(g_temp)
-    sub["_h"] = pd.to_numeric(sub.get("실내습도(%)"), errors="coerce").fillna(g_humid)
-    sub["_s"] = pd.to_numeric(sub["팀평점"], errors="coerce").fillna(7.0)
-    sub["_dist"] = (sub["_t"] - g_temp).abs() * 2 + (sub["_h"] - g_humid).abs() * 0.5 - sub["_s"] * 2
-    top5 = sub.sort_values("_dist").head(5)
+    sub["_s"] = pd.to_numeric(sub["팀평점"], errors="coerce").fillna(-1.0)
+    top5 = sub.sort_values(["_s", "날짜"], ascending=[False, False]).head(5)
 
-    st.markdown("#### ⭐ 추천 베스트 레퍼런스 TOP 5 (투입 BT·AT 및 흐름 비교)")
+    st.markdown("#### ⭐ 추천 베스트 레퍼런스 TOP 5 (팀 평점·최신순)")
     show_cols = [
         c for c in [
             "파일명", "날짜", "중량", "배치순번", "직전배출온도(°C)",
             "투입 BT(°C)", "투입 AT(°C)", "TP 시간", "TP BT(°C)",
             "1차 시간", "배출 시간", "배출 BT(°C)", "DTR(%)", "평균 RoR(TP→1차)",
-            "실내온도(°C)", "실내습도(%)", "팀평점",
+            "팀평점",
         ] if c in top5.columns
     ]
     st.dataframe(top5[show_cols], use_container_width=True, hide_index=True)

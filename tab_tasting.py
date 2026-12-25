@@ -1,15 +1,14 @@
 from datetime import date
 import html
-import json
-import urllib.request
-import urllib.error
 import pandas as pd
 import streamlit as st
 
-try:
-    import config_and_sheets as cfg
-except Exception:
-    cfg = None
+from charts_lab import (
+    make_degas_trend_figure,
+    make_roast_vs_score_figure,
+    make_tasting_radar_figure,
+)
+from config_and_sheets import WEB_APP_URL, post_to_sheets
 
 
 def _inject_review_css():
@@ -18,7 +17,6 @@ def _inject_review_css():
         <style>
           @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&display=swap');
 
-          /* 섹션 헤더 */
           .lab-header {
             display: flex;
             align-items: center;
@@ -42,7 +40,6 @@ def _inject_review_css():
             letter-spacing: 0.04em;
           }
 
-          /* 상단 KPI 요약 카드 */
           .kpi-card {
             background: #131822;
             border: 1px solid #232A36;
@@ -63,7 +60,6 @@ def _inject_review_css():
             color: #F0F6FC;
           }
 
-          /* 2단 벤토 리뷰 카드 */
           .lab-card {
             background: #131822;
             border: 1px solid #232A36;
@@ -129,7 +125,6 @@ def _inject_review_css():
           .score-mid  { color: #F59E0B; }
           .score-low  { color: #F43F5E; }
 
-          /* 세그먼트 점수 바 */
           .metric-row {
             display: flex;
             align-items: center;
@@ -167,7 +162,6 @@ def _inject_review_css():
             text-align: right;
           }
 
-          /* 맛태그 뱃지 */
           .tag-section {
             margin: 12px 0 4px 0;
             padding-top: 10px;
@@ -194,7 +188,6 @@ def _inject_review_css():
             color: #FCD34D;
           }
 
-          /* 팀원 피드백 블록 */
           .fb-block {
             margin-top: 10px;
             padding-top: 10px;
@@ -283,8 +276,9 @@ def _build_batch_options(roast_df: pd.DataFrame | None, selected_bean: str) -> l
 
     bean_col = _find_col(roast_df, ("원두", "원두명", "bean", "bean_name"))
     date_col = _find_col(roast_df, ("로스팅날짜", "로스팅일", "날짜", "roast_date", "date"))
-    batch_col = _find_col(roast_df, ("배치", "배치번호", "차수", "batch", "batch_no"))
-    time_col = _find_col(roast_df, ("시간", "로스팅시간", "시각", "time"))
+    batch_col = _find_col(roast_df, ("배치순번", "배치", "배치번호", "차수", "batch", "batch_no"))
+    machine_col = _find_col(roast_df, ("머신", "로스터", "machine"))
+    weight_col = _find_col(roast_df, ("중량", "weight"))
     memo_col = _find_col(roast_df, ("메모", "업로드메모", "비고", "note", "memo"))
 
     if bean_col is None or date_col is None:
@@ -301,21 +295,24 @@ def _build_batch_options(roast_df: pd.DataFrame | None, selected_bean: str) -> l
             continue
 
         batch_raw = _clean_text(r.get(batch_col)) if batch_col else ""
-        time_raw = _clean_text(r.get(time_col)) if time_col else ""
+        machine_raw = _clean_text(r.get(machine_col)) if machine_col else ""
+        weight_raw = _clean_text(r.get(weight_col)) if weight_col else ""
         memo_raw = _clean_text(r.get(memo_col)) if memo_col else ""
 
         parts = [r_date.isoformat()]
+        if machine_raw:
+            parts.append(machine_raw)
+        if weight_raw:
+            parts.append(weight_raw)
         if batch_raw:
-            parts.append(batch_raw if batch_raw.startswith("#") else f"#{batch_raw}")
+            parts.append(batch_raw)
         else:
             parts.append(f"#{idx}")
-        if time_raw:
-            parts.append(time_raw[:5])
         if memo_raw:
             parts.append(memo_raw[:14])
 
         label = " · ".join(parts)
-        records.append({"label": label, "date": r_date})
+        records.append({"label": label, "date": r_date, "machine": machine_raw})
 
     records.sort(key=lambda x: (x["date"], x["label"]), reverse=True)
 
@@ -326,40 +323,6 @@ def _build_batch_options(roast_df: pd.DataFrame | None, selected_bean: str) -> l
             seen.add(item["label"])
             unique_records.append(item)
     return unique_records
-
-
-def _get_web_app_url() -> str:
-    if cfg is not None:
-        for attr in ("WEB_APP_URL", "APPS_SCRIPT_URL", "TASTING_WEB_APP_URL"):
-            val = getattr(cfg, attr, "")
-            if isinstance(val, str) and val.strip():
-                return val.strip()
-    try:
-        return str(st.secrets.get("WEB_APP_URL", "")).strip()
-    except Exception:
-        return ""
-
-
-def _post_tasting_payload(payload: dict) -> tuple[bool, str]:
-    url = _get_web_app_url()
-    if not url:
-        return False, "WEB_APP_URL 설정을 찾지 못했습니다. config_and_sheets.py 또는 secrets를 확인해 주세요."
-
-    data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-    req = urllib.request.Request(
-        url,
-        data=data,
-        headers={"Content-Type": "application/json; charset=utf-8"},
-        method="POST",
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=20) as resp:
-            body = resp.read().decode("utf-8", errors="replace")
-            return True, body or "저장 완료"
-    except urllib.error.HTTPError as e:
-        return False, f"HTTP {e.code}: {e.reason}"
-    except Exception as e:
-        return False, f"전송 오류: {e}"
 
 
 def _build_segment_bar(label: str, val: float) -> str:
@@ -470,11 +433,17 @@ def _render_review_card_html(row: pd.Series) -> str:
     """
 
 
-def render_tasting_input_tab(roast_df=None, *args, **kwargs):
+def render_tasting_input_tab(
+    roast_df=None,
+    web_app_url: str = "",
+    on_data_changed=None,
+    *args,
+    **kwargs,
+):
     st.subheader("📝 테이스팅 기록 입력")
     st.caption("스마트폰·PC 모두 키보드 없이 터치 선택만으로 입력할 수 있습니다.")
 
-    team_members = ["지은", "진형", "용원", "태훈", "지현", "준엽", "홍석", "성민",]
+    team_members = ["지은", "진형", "용원", "태훈", "지현", "준엽", "홍석", "성민"]
     method_options = ["커핑", "에스프레소", "드립"]
     flavor_tags = [
         "자스민", "꽃향", "복숭아", "감귤", "베리", "사과",
@@ -495,16 +464,13 @@ def render_tasting_input_tab(roast_df=None, *args, **kwargs):
             }
             bean_options = _sort_korean_first(list(raw_beans))
 
-    # 1. 작성자
     author = st.selectbox("1. 작성자", team_members, key="tasting_author_sel")
 
-    # 2. 원두
     if bean_options:
         bean = st.selectbox("2. 원두", bean_options, key="tasting_bean_sel")
     else:
         bean = st.selectbox("2. 원두", ["리허설", "커튼콜", "더블캐스트"], key="tasting_bean_fallback")
 
-    # 3. 로스팅 날짜(배치 선택 + 꼬리표) & 4. 디개싱 기간(자동 계산)
     batch_items = _build_batch_options(roast_df, bean)
     c_batch, c_degas = st.columns([2, 1])
 
@@ -519,16 +485,17 @@ def render_tasting_input_tab(roast_df=None, *args, **kwargs):
             chosen = next((b for b in batch_items if b["label"] == selected_label), batch_items[0])
             roast_date = chosen["date"]
             batch_label = chosen["label"]
+            chosen_machine = chosen.get("machine", "")
         else:
             roast_date = date.today()
             batch_label = f"{roast_date.isoformat()} · 기록없음"
+            chosen_machine = ""
             st.caption("3. 로스팅 배치: 아티산 기록이 없어 오늘 날짜 기준으로 계산합니다.")
 
     degas_days = max(0, (date.today() - roast_date).days)
     with c_degas:
         st.metric("4. 디개싱 기간 (자동)", f"{degas_days}일차")
 
-    # 5. 추출 방식 (3가지 고정)
     method = (
         st.pills(
             "5. 추출 방식",
@@ -539,7 +506,6 @@ def render_tasting_input_tab(roast_df=None, *args, **kwargs):
         or "드립"
     )
 
-    # 6. 관능 점수
     st.markdown("**6. 관능 점수 (0.0 ~ 10.0)**")
     s1, s2, s3, s4 = st.columns(4)
     with s1:
@@ -551,7 +517,6 @@ def render_tasting_input_tab(roast_df=None, *args, **kwargs):
     with s4:
         aftertaste = st.slider("후미", 0.0, 10.0, 7.0, 0.5, key="tasting_aftertaste")
 
-    # 7. 맛태그
     selected_tags = st.pills(
         "7. 맛태그 (여러 개 선택 가능)",
         flavor_tags,
@@ -559,7 +524,6 @@ def render_tasting_input_tab(roast_df=None, *args, **kwargs):
         key="tasting_tags_pills",
     )
 
-    # 8. 좋은 점 / 아쉬운 점 / 더 발현됐으면 하는 점
     good_pills = st.pills("8-1. 좋은 점", good_presets, selection_mode="multi", key="tasting_good_pills")
     with st.expander("좋은 점 메모 추가 (선택)"):
         good_extra = st.text_input("추가 메모", key="tasting_good_extra", label_visibility="collapsed")
@@ -584,6 +548,7 @@ def render_tasting_input_tab(roast_df=None, *args, **kwargs):
             "sheet": "tasting",
             "작성자": author,
             "원두": bean,
+            "머신": chosen_machine,
             "로스팅날짜": roast_date.isoformat(),
             "배치라벨": batch_label,
             "디개싱일수": int(degas_days),
@@ -598,15 +563,19 @@ def render_tasting_input_tab(roast_df=None, *args, **kwargs):
             "아쉬운점": _join_selection(bad_pills, bad_extra),
             "더발현됐으면하는점": _join_selection(wish_pills, wish_extra),
         }
-        ok, msg = _post_tasting_payload(payload)
-        if ok:
+        target_url = web_app_url or WEB_APP_URL
+        try:
+            post_to_sheets(target_url, payload)
             st.success(f"저장되었습니다. ({author} · {bean} · {batch_label} · {degas_days}일차 · 평균 {avg_score:.2f})")
-            st.cache_data.clear()
-        else:
-            st.error(msg)
+            if callable(on_data_changed):
+                on_data_changed()
+            else:
+                st.cache_data.clear()
+        except Exception as e:
+            st.error(f"테이스팅 저장 실패: {e}")
 
 
-def render_tasting_review_tab(tasting_df, *args, **kwargs):
+def render_tasting_review_tab(tasting_df, roast_df=None, *args, **kwargs):
     _inject_review_css()
     st.markdown(
         '<div class="lab-header">'
@@ -692,6 +661,36 @@ def render_tasting_review_tab(tasting_df, *args, **kwargs):
         unsafe_allow_html=True,
     )
     st.markdown("<div style='height:14px;'></div>", unsafe_allow_html=True)
+
+    # Plotly 테이스팅 & 로스팅 분석 차트 섹션
+    with st.expander("📊 테이스팅 · 로스팅 분석 차트 보기", expanded=True):
+        ch1, ch2 = st.columns(2, gap="medium")
+        with ch1:
+            radar_fig = make_tasting_radar_figure(filtered)
+            if radar_fig is not None:
+                st.plotly_chart(radar_fig, use_container_width=True)
+            else:
+                st.info("관능 레이더 차트를 그릴 점수가 부족합니다.")
+        with ch2:
+            degas_fig = make_degas_trend_figure(filtered)
+            if degas_fig is not None:
+                st.plotly_chart(degas_fig, use_container_width=True)
+            else:
+                st.info("디개싱 일수 추이를 그릴 데이터가 부족합니다.")
+
+        if isinstance(roast_df, pd.DataFrame) and not roast_df.empty:
+            metric_candidates = [c for c in ("DTR(%)", "배출 BT(°C)", "평균 RoR(TP→1차)") if c in roast_df.columns]
+            if metric_candidates:
+                sel_metric = st.selectbox(
+                    "로스팅 지표 vs 팀 평점 비교 기준",
+                    metric_candidates,
+                    key="review_roast_scatter_metric",
+                )
+                scatter_fig = make_roast_vs_score_figure(filtered, roast_df, x_metric=sel_metric)
+                if scatter_fig is not None:
+                    st.plotly_chart(scatter_fig, use_container_width=True)
+
+    st.markdown("<div style='height:8px;'></div>", unsafe_allow_html=True)
 
     rows = [row for _, row in filtered.iterrows()]
     for i in range(0, len(rows), 2):

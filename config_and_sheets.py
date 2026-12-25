@@ -5,10 +5,15 @@ import urllib.request
 import pandas as pd
 import streamlit as st
 
-# Streamlit Secrets에서 환경변수 로드 (없을 경우 기본값 사용)
+from alog_parser import BEAN_NAME_ALIASES, canonical_alias_key, normalize_bean_name
+
+# Streamlit Secrets에서 환경변수 로드 (Secrets 미설정 시 기본값 폴백)
 APP_ACCESS_PASSWORD = st.secrets.get("APP_ACCESS_PASSWORD", "crackers1234")
 DELETE_PASSWORD = st.secrets.get("DELETE_PASSWORD", "crackers9999")
-WEB_APP_URL = "https://script.google.com/macros/s/AKfycbzVOCyVgaZyqaWepg837a242YZ90rY8TszS-WWzIjl8vnudsW2bpBzLKfbCilsEJrlb/exec"
+WEB_APP_URL = st.secrets.get(
+    "WEB_APP_URL",
+    "https://script.google.com/macros/s/AKfycbzVOCyVgaZyqaWepg837a242YZ90rY8TszS-WWzIjl8vnudsW2bpBzLKfbCilsEJrlb/exec",
+)
 
 # 시스템 전용 시트 목록 (머신 시트 자동 분류 시 제외)
 SYSTEM_SHEETS = {
@@ -20,12 +25,7 @@ SYSTEM_SHEETS = {
     "config",
 }
 
-# 기본 원두 별칭 (시트 설정 전에도 동작)
-DEFAULT_BEAN_ALIASES = {
-    "rehearsal": "리허설",
-    "curtain call": "커튼콜",
-    "curtaincall": "커튼콜",
-}
+DEFAULT_BEAN_ALIASES = BEAN_NAME_ALIASES
 
 # 커핑휠 기반 맛 태그 목록
 FLAVOR_TAGS = [
@@ -48,11 +48,6 @@ FLAVOR_TAGS = [
     "떫음/아스트린젠트",
     "풋내/그린",
 ]
-
-
-def canonical_alias_key(text: str) -> str:
-    """공백, 하이픈, 언더바, 괄호, 대소문자를 모두 제거해 비교용 키를 생성합니다."""
-    return re.sub(r"[\s_\-()\[\]{}]+", "", str(text or "").strip().lower())
 
 
 def extract_bean_alias_map(sheets_data: dict) -> dict:
@@ -93,22 +88,7 @@ def extract_bean_alias_map(sheets_data: dict) -> dict:
 
 def normalize_bean_label(raw_name: str, alias_map: dict) -> str:
     """별칭 사전을 이용해 원두 표기를 표준 원두명으로 통일합니다."""
-    s = re.sub(r"\s+", " ", str(raw_name or "")).strip()
-    if not s or not alias_map:
-        return s
-
-    full_key = canonical_alias_key(s)
-    if full_key in alias_map:
-        return alias_map[full_key]
-
-    tokens = s.split(" ")
-    replaced = []
-    for tok in tokens:
-        tk = canonical_alias_key(tok)
-        replaced.append(alias_map.get(tk, tok))
-    joined = " ".join(replaced).strip()
-    joined_key = canonical_alias_key(joined)
-    return alias_map.get(joined_key, joined)
+    return normalize_bean_name(raw_name, extra_aliases=alias_map)
 
 
 @st.cache_data(ttl=120, show_spinner=False)

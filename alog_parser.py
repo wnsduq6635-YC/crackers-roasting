@@ -12,8 +12,13 @@ BEAN_NAME_ALIASES = {
 }
 
 
-def _canonical_key(text: str) -> str:
+def canonical_alias_key(text: str) -> str:
+    """공백, 하이픈, 언더바, 괄호, 대소문자를 모두 제거해 비교용 키를 생성합니다."""
     return re.sub(r"[\s_\-()\[\]{}]+", "", str(text or "").strip().lower())
+
+
+# 하위 호환용 별칭
+_canonical_key = canonical_alias_key
 
 
 def normalize_bean_name(raw_name: str, extra_aliases: dict = None) -> str:
@@ -23,26 +28,26 @@ def normalize_bean_name(raw_name: str, extra_aliases: dict = None) -> str:
 
     merged = {}
     for k, v in BEAN_NAME_ALIASES.items():
-        ck = _canonical_key(k)
+        ck = canonical_alias_key(k)
         if ck:
             merged[ck] = v
     if isinstance(extra_aliases, dict):
         for k, v in extra_aliases.items():
-            ck = _canonical_key(k)
+            ck = canonical_alias_key(k)
             if ck and v:
                 merged[ck] = str(v).strip()
 
-    full_key = _canonical_key(s)
+    full_key = canonical_alias_key(s)
     if full_key in merged:
         return merged[full_key]
 
     tokens = s.split(" ")
     replaced = []
     for tok in tokens:
-        tk = _canonical_key(tok)
+        tk = canonical_alias_key(tok)
         replaced.append(merged.get(tk, tok))
     joined = " ".join(replaced).strip()
-    joined_key = _canonical_key(joined)
+    joined_key = canonical_alias_key(joined)
     return merged.get(joined_key, joined)
 
 
@@ -295,7 +300,6 @@ def analyze_control_reactions(data: dict, timex: list, bt_list: list, charge_idx
             return ""
         ratios = []
         for i in range(1, len(events)):
-            prev_idx, _ = events[i - 1]
             cur_idx, cur_v = events[i]
             prev_v = events[i - 1][1]
             dv = cur_v - prev_v

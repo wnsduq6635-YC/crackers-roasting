@@ -189,7 +189,7 @@ tab1, tab3, tab4, tab5, tab6 = st.tabs([
     # "🧭 2. 오늘의 로스팅 가이드",
     "📱 3. 테이스팅 입력",
     "💬 4. 팀 테이스팅 리뷰",
-    "🔧 5. 로스터 조정 노트 & 시계열 데이터",
+    "🔧 5. 로스터 조정 노트 & 커브 비교",
     "⚙️ 6. 데이터 관리 (수정/삭제)",
 ])
 
@@ -200,10 +200,14 @@ with tab1:
 #     render_guide_tab(sheets_data, machine_tabs, df_tasting, df_notes)
 
 with tab3:
-    render_tasting_input_tab(roast_df=df_all_roasts)
+    render_tasting_input_tab(
+        roast_df=df_all_roasts,
+        web_app_url=WEB_APP_URL,
+        on_data_changed=refresh_sheets_and_rerun,
+    )
 
 with tab4:
-    render_tasting_review_tab(df_tasting)
+    render_tasting_review_tab(df_tasting, df_all_roasts)
 
 with tab5:
     render_notes_and_csv_tab(

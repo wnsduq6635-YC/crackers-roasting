@@ -2,6 +2,7 @@ from datetime import datetime
 import pandas as pd
 import streamlit as st
 
+from charts_lab import csv_text_to_timeseries_df, make_roast_curve_figure
 from config_and_sheets import post_to_sheets, sheet_to_df
 
 
@@ -65,7 +66,7 @@ def render_notes_and_csv_tab(
     df_tasting: pd.DataFrame,
     on_data_changed,
 ):
-    st.subheader("로스터 조정 노트 & 원본(.alog) · 시계열 CSV 다운로드")
+    st.subheader("로스터 조정 노트 · 로스팅 커브 비교 & 파일 다운로드")
 
     st.markdown("### 📝 로스터 조정 노트 작성")
     with st.form("roaster_adjustment_note_form", clear_on_submit=True):
@@ -108,7 +109,7 @@ def render_notes_and_csv_tab(
         st.dataframe(df_notes_local[show_n if show_n else df_notes_local.columns].iloc[::-1], use_container_width=True, hide_index=True)
 
     st.divider()
-    st.markdown("### 📂 팀원 공유용 원본 프로파일(.alog) & 시계열 CSV 다운로드")
+    st.markdown("### 📈 저장된 배치 로스팅 커브 비교 (Overlay) & 원본 파일 다운로드")
     if df_all_roasts is None or df_all_roasts.empty:
         st.info("업로드된 로스팅 프로파일이 없습니다.")
     else:
@@ -131,6 +132,7 @@ def render_notes_and_csv_tab(
             sub_df = sub_df.iloc[::-1].reset_index(drop=True)
             batch_labels = []
             batch_map = {}
+            csv_capable_labels = []
             for idx, r in sub_df.iterrows():
                 has_alog = "원본 .alog 링크" in r and str(r.get("원본 .alog 링크", "")).strip() != ""
                 has_csv = "시계열 CSV 링크" in r and str(r.get("시계열 CSV 링크", "")).strip() != ""
@@ -143,7 +145,54 @@ def render_notes_and_csv_tab(
                 lbl = f"{r.get('날짜', '')} | {r.get('머신', '')} | {r.get('원두', '')} | {r.get('파일명', '')}{badge_str}"
                 batch_labels.append(lbl)
                 batch_map[lbl] = r
+                if has_csv:
+                    csv_capable_labels.append(lbl)
 
+            # 1) 다중 배치 로스팅 커브 겹쳐 보기
+            if csv_capable_labels:
+                sel_compare = st.multiselect(
+                    "커브 비교할 배치 선택 (1개 선택 시 상세 커브, 2~4개 선택 시 겹쳐 보기)",
+                    csv_capable_labels,
+                    max_selections=4,
+                    key="compare_curve_batches_sel",
+                )
+                cc1, cc2, cc3 = st.columns([1.4, 1, 1])
+                with cc1:
+                    load_curve_clicked = st.button("📈 선택한 배치 커브 불러오기", key="btn_load_compare_curves")
+                with cc2:
+                    cmp_ror = st.checkbox("RoR 함께 표시", value=True, key="cmp_curve_ror")
+                with cc3:
+                    cmp_at = st.checkbox("AT/화력 표시 (단일 배치)", value=True, key="cmp_curve_at")
+
+                if load_curve_clicked:
+                    if not sel_compare:
+                        st.warning("비교할 배치를 1개 이상 선택해 주세요.")
+                    else:
+                        loaded_series = {}
+                        with st.spinner("구글 드라이브에서 시계열 CSV를 불러오는 중..."):
+                            for lbl in sel_compare:
+                                row = batch_map[lbl]
+                                csv_url = str(row.get("시계열 CSV 링크", "")).strip()
+                                csv_obj = _fetch_drive_file_from_url(web_app_url, csv_url)
+                                if csv_obj and csv_obj.get("content"):
+                                    short_lbl = f"{row.get('날짜', '')} {row.get('원두', '')} {row.get('배치순번', '')}".strip()
+                                    if short_lbl in loaded_series:
+                                        short_lbl = f"{short_lbl} ({row.get('파일명', '')})"
+                                    loaded_series[short_lbl] = csv_text_to_timeseries_df(csv_obj["content"])
+                        st.session_state["loaded_compare_curves"] = loaded_series
+
+                cached_curves = st.session_state.get("loaded_compare_curves")
+                if cached_curves:
+                    fig = make_roast_curve_figure(
+                        cached_curves,
+                        show_at=cmp_at,
+                        show_ror=cmp_ror,
+                        show_burner=cmp_at,
+                    )
+                    if fig is not None:
+                        st.plotly_chart(fig, use_container_width=True)
+
+            st.markdown("#### 📂 팀원 공유용 원본 프로파일(.alog) · 시계열 CSV 다운로드")
             sel_batch_lbl = st.selectbox("다운로드할 로스팅 배치 선택", batch_labels, key="dl_single_batch_sel")
             sel_row = batch_map[sel_batch_lbl]
             alog_url = str(sel_row.get("원본 .alog 링크", "")).strip()
