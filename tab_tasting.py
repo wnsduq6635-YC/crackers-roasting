@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, datetime
 import html
 import pandas as pd
 import streamlit as st
@@ -111,8 +111,10 @@ def _inject_review_css():
             background: rgba(16, 185, 129, 0.08);
             border: 1px solid rgba(16, 185, 129, 0.25);
             border-radius: 7px;
-            padding: 6px 10px;
+            padding: 7px 10px;
             margin-bottom: 12px;
+            white-space: pre-line;
+            line-height: 1.55;
           }
           .score-box {
             text-align: right;
@@ -134,6 +136,7 @@ def _inject_review_css():
           .score-high { color: #10B981; }
           .score-mid  { color: #F59E0B; }
           .score-low  { color: #F43F5E; }
+          .score-na   { color: #9FB1C8; font-size: 1.05rem; padding-top: 4px; }
 
           .metric-row {
             display: flex;
@@ -232,6 +235,11 @@ def _clean_text(val) -> str:
         return ""
     s = str(val).strip()
     return "" if s.lower() in ("nan", "none", "") else s
+
+
+def _to_float_or_none(val) -> float | None:
+    num = pd.to_numeric(val, errors="coerce")
+    return None if pd.isna(num) else float(num)
 
 
 def _to_float(val, default=0.0) -> float:
@@ -357,16 +365,28 @@ def _build_segment_bar(label: str, val: float) -> str:
     )
 
 
-def _extract_recipe_line(good_text: str) -> tuple[str, str]:
-    """좋은점 텍스트 맨 앞에 '[레시피]' 줄이 있으면 분리해서 반환합니다."""
+def _extract_recipe_block(good_text: str) -> tuple[str, str]:
+    """좋은점 텍스트 상단에 [레시피] 또는 [지점]/[샷기록] 줄들이 있으면 분리합니다."""
     if not good_text:
         return "", ""
     lines = good_text.splitlines()
-    if lines and lines[0].strip().startswith("[레시피]"):
-        recipe_info = lines[0].strip().replace("[레시피]", "", 1).strip()
-        rest_text = "\n".join(lines[1:]).strip()
-        return recipe_info, rest_text
-    return "", good_text
+    recipe_lines = []
+    rest_lines = []
+    in_header = True
+    for line in lines:
+        s = line.strip()
+        if in_header and (
+            s.startswith("[레시피]")
+            or s.startswith("[지점]")
+            or s.startswith("#")
+        ):
+            cleaned = s.replace("[레시피]", "", 1).replace("[지점]", "", 1).strip()
+            recipe_lines.append(cleaned)
+        else:
+            in_header = False
+            if s:
+                rest_lines.append(line)
+    return "\n".join(recipe_lines).strip(), "\n".join(rest_lines).strip()
 
 
 def _render_review_card_html(row: pd.Series) -> str:
@@ -376,14 +396,19 @@ def _render_review_card_html(row: pd.Series) -> str:
     roast_date = html.escape(_clean_text(row.get("로스팅날짜")) or "-")
     degas = _clean_text(row.get("디개싱일수"))
     author = html.escape(_clean_text(row.get("작성자")) or "익명")
-    avg_score = _to_float(row.get("평균점수"), 0.0)
+    avg_score_opt = _to_float_or_none(row.get("평균점수"))
 
-    if avg_score >= 7.0:
-        score_cls, pill_cls = "score-high", "flavor-pill"
-    elif avg_score >= 5.5:
-        score_cls, pill_cls = "score-mid", "flavor-pill flavor-pill-amber"
+    if avg_score_opt is None:
+        score_html = '<div class="score-label">상태</div><div class="score-num score-na">점검 완료</div>'
+        pill_cls = "flavor-pill"
     else:
-        score_cls, pill_cls = "score-low", "flavor-pill flavor-pill-amber"
+        if avg_score_opt >= 7.0:
+            score_cls, pill_cls = "score-high", "flavor-pill"
+        elif avg_score_opt >= 5.5:
+            score_cls, pill_cls = "score-mid", "flavor-pill flavor-pill-amber"
+        else:
+            score_cls, pill_cls = "score-low", "flavor-pill flavor-pill-amber"
+        score_html = f'<div class="score-label">평균 점수</div><div class="score-num {score_cls}">{avg_score_opt:.2f}</div>'
 
     badges = ""
     if method:
@@ -395,28 +420,22 @@ def _render_review_card_html(row: pd.Series) -> str:
     meta_line = f"로스팅 {roast_date} · {degas_text} · 작성자 {author}"
 
     raw_good = _clean_text(row.get("좋은점"))
-    recipe_info, clean_good = _extract_recipe_line(raw_good)
+    recipe_info, clean_good = _extract_recipe_block(raw_good)
     recipe_html = (
         f'<div class="recipe-strip">☕ {html.escape(recipe_info)}</div>'
         if recipe_info
         else ""
     )
 
-    if method == "에스프레소":
-        metric_items = [
-            ("산미 (Acidity)", _to_float(row.get("산미"), 0.0)),
-            ("단맛 (Sweetness)", _to_float(row.get("단맛"), 0.0)),
-            ("바디·텍스처", _to_float(row.get("바디"), 0.0)),
-            ("후미·밸런스", _to_float(row.get("후미"), 0.0)),
-        ]
-    else:
+    bars_html = ""
+    if avg_score_opt is not None:
         metric_items = [
             ("산미 (Acidity)", _to_float(row.get("산미"), 0.0)),
             ("단맛 (Sweetness)", _to_float(row.get("단맛"), 0.0)),
             ("바디 (Body)", _to_float(row.get("바디"), 0.0)),
             ("후미 (Aftertaste)", _to_float(row.get("후미"), 0.0)),
         ]
-    bars_html = "".join(_build_segment_bar(lbl, v) for lbl, v in metric_items)
+        bars_html = "".join(_build_segment_bar(lbl, v) for lbl, v in metric_items)
 
     raw_tags = _clean_text(row.get("맛태그"))
     tags_html = ""
@@ -437,10 +456,15 @@ def _render_review_card_html(row: pd.Series) -> str:
                 f"</div>"
             )
 
+    wish_title = (
+        "오늘 메시 잡는데 아쉽거나 어려웠던 점"
+        if method == "에스프레소"
+        else "더 발현됐으면 하는 점"
+    )
     fb_fields = [
         ("좋은 점", clean_good),
         ("아쉬운 점", _clean_text(row.get("아쉬운점"))),
-        ("더 발현됐으면 하는 점", _clean_text(row.get("더발현됐으면하는점"))),
+        (wish_title, _clean_text(row.get("더발현됐으면하는점"))),
     ]
     fb_items = [
         f'<div class="fb-item">'
@@ -460,8 +484,7 @@ def _render_review_card_html(row: pd.Series) -> str:
           <div class="meta-sub">{meta_line}</div>
         </div>
         <div class="score-box">
-          <div class="score-label">평균 점수</div>
-          <div class="score-num {score_cls}">{avg_score:.2f}</div>
+          {score_html}
         </div>
       </div>
       {recipe_html}
@@ -470,6 +493,109 @@ def _render_review_card_html(row: pd.Series) -> str:
       {fb_html}
     </div>
     """
+
+
+@st.fragment
+def _render_espresso_shot_recorder():
+    """알람 설정 방식(정수 + 소수 선택) 레시피 입력 및 랩타임식 샷 기록 누적"""
+    st.markdown("**6. 에스프레소 추출 레시피** *(알람 설정처럼 숫자를 터치해 선택하세요)*")
+
+    if "esp_shot_logs" not in st.session_state:
+        st.session_state["esp_shot_logs"] = []
+
+    c_dose, c_yield, c_time = st.columns(3)
+    with c_dose:
+        st.caption("도징 (g)")
+        d1, d2 = st.columns(2)
+        with d1:
+            dose_int = st.selectbox(
+                "도징 정수",
+                list(range(14, 25)),
+                index=4,  # 18g
+                key="esp_dose_int",
+                label_visibility="collapsed",
+            )
+        with d2:
+            dose_dec = st.selectbox(
+                "도징 소수",
+                [f".{i}" for i in range(10)],
+                index=0,
+                key="esp_dose_dec",
+                label_visibility="collapsed",
+            )
+        esp_dose = round(float(f"{dose_int}{dose_dec}"), 1)
+
+    with c_yield:
+        st.caption("추출량 (g)")
+        y1, y2 = st.columns(2)
+        with y1:
+            yield_int = st.selectbox(
+                "추출량 정수",
+                list(range(20, 61)),
+                index=16,  # 36g
+                key="esp_yield_int",
+                label_visibility="collapsed",
+            )
+        with y2:
+            yield_dec = st.selectbox(
+                "추출량 소수",
+                [f".{i}" for i in range(10)],
+                index=0,
+                key="esp_yield_dec",
+                label_visibility="collapsed",
+            )
+        esp_yield = round(float(f"{yield_int}{yield_dec}"), 1)
+
+    with c_time:
+        st.caption("추출 시간 (초)")
+        esp_time = st.selectbox(
+            "추출 시간",
+            list(range(15, 46)),
+            index=13,  # 28초
+            format_func=lambda x: f"{x}초",
+            key="esp_time_sec",
+            label_visibility="collapsed",
+        )
+
+    ratio = (esp_yield / esp_dose) if esp_dose > 0 else 0.0
+
+    b1, b2, b3 = st.columns([2.2, 1.3, 1.0])
+    with b1:
+        shot_note = st.text_input(
+            "이 샷 간단 메모 (선택)",
+            placeholder="예: 1차 약간 빠름, 분쇄도 1칸 곱게",
+            key="esp_shot_memo_in",
+            label_visibility="collapsed",
+        )
+    with b2:
+        if st.button("⏱️ 이 샷 기록 추가", use_container_width=True, key="btn_add_esp_shot"):
+            now_hm = datetime.now().strftime("%H:%M:%S")
+            st.session_state["esp_shot_logs"].append({
+                "time": now_hm,
+                "dose": esp_dose,
+                "yield": esp_yield,
+                "ratio": ratio,
+                "sec": esp_time,
+                "memo": shot_note.strip(),
+            })
+    with b3:
+        if st.button("🗑️ 기록 비우기", use_container_width=True, key="btn_clear_esp_shots"):
+            st.session_state["esp_shot_logs"] = []
+
+    st.caption(f"현재 선택값: **{esp_dose:.1f}g → {esp_yield:.1f}g (1 : {ratio:.2f}) · {esp_time}초**")
+
+    # 누적된 샷 기록(랩타임 리스트) 표시
+    logs = st.session_state.get("esp_shot_logs", [])
+    if logs:
+        st.markdown("**⏱️ 추출 점검 기록 (랩타임)**")
+        for idx, item in enumerate(logs, start=1):
+            memo_part = f" · {item['memo']}" if item["memo"] else ""
+            st.markdown(
+                f"`#{idx} ({item['time']})` **{item['dose']:.1f}g → {item['yield']:.1f}g** "
+                f"(1:{item['ratio']:.2f}) · **{item['sec']}초**{memo_part}"
+            )
+
+    return esp_dose, esp_yield, esp_time, ratio
 
 
 @st.fragment
@@ -483,9 +609,9 @@ def render_tasting_input_tab(
     st.subheader("📝 테이스팅 기록 입력")
     st.caption("스마트폰·PC 모두 키보드 없이 터치 선택만으로 입력할 수 있습니다.")
 
-    team_members = ["지은", "진형", "용원", "태훈", "지현", "준엽", "홍석", "성민"]
-    method_options = ["커핑", "에스프레소", "드립"]
     branch_options = ["한경점", "대정점", "삼성점"]
+    method_options = ["에스프레소", "커핑", "드립"]
+    team_members = ["지은", "진형", "용원", "태훈", "지현", "준엽", "홍석", "성민"]
 
     # 일반(커핑/드립) 프리셋
     default_flavor_tags = [
@@ -499,15 +625,15 @@ def render_tasting_input_tab(
     # 에스프레소 전용 프리셋
     esp_good_presets = ["크레마·질감 좋음", "단맛·바디 묵직함", "밸런스 안정적", "라떼 매칭 굿", "애프터 깔끔함"]
     esp_bad_presets = ["과소추출(시큼함)", "과추출(쓰고 떫음)", "바디 가벼움(워터리)", "애프터 텁텁함", "크레마 약함"]
-    esp_wish_presets = [
-        "배출온도 낮추기(덜 볶기)",
-        "배출온도 높이기(더 볶기)",
-        "디벨롭(DTR) 늘리기",
-        "디벨롭(DTR) 줄이기",
-        "단맛·카라멜화 강화",
-        "산미 선명도 강화",
-        "로스티·쓴맛 줄이기",
-        "바디·밀도 강화",
+    esp_mesh_issue_presets = [
+        "날씨가 추워서 추출이 느림/불안정",
+        "습도가 높아서 분쇄도 뭉침/변동",
+        "디개싱이 덜 돼서 추출이 어려움",
+        "디개싱이 많이 지나서 추출이 빠름",
+        "그라인더 영점/분쇄도 잡기 어려움",
+        "원두 컨디션 편차가 느껴짐",
+        "로스팅 포인트(배출온도) 아쉬움",
+        "디벨롭(DTR) 부족/과다 느낌",
     ]
 
     bean_options = []
@@ -521,12 +647,40 @@ def render_tasting_input_tab(
             }
             bean_options = _sort_korean_first(list(raw_beans))
 
-    # 동적으로 하위 목록/화면이 바뀌어야 하는 3개(원두, 배치, 추출 방식)만 폼 밖에 배치
-    if bean_options:
-        bean = st.selectbox("1. 원두", bean_options, key="tasting_bean_sel")
-    else:
-        bean = st.selectbox("1. 원두", ["리허설", "커튼콜", "더블캐스트"], key="tasting_bean_fallback")
+    # 1. 지점 선택 / 2. 추출 방식
+    c_top1, c_top2 = st.columns(2)
+    with c_top1:
+        branch = (
+            st.pills(
+                "1. 지점 선택",
+                branch_options,
+                default="한경점",
+                key="tasting_branch_pills",
+            )
+            or "한경점"
+        )
+    with c_top2:
+        method = (
+            st.pills(
+                "2. 추출 방식",
+                method_options,
+                default="에스프레소",
+                key="tasting_method_pills",
+            )
+            or "에스프레소"
+        )
 
+    # 3. 작성자 / 4. 원두
+    c_mid1, c_mid2 = st.columns(2)
+    with c_mid1:
+        author = st.selectbox("3. 작성자", team_members, key="tasting_author_sel")
+    with c_mid2:
+        if bean_options:
+            bean = st.selectbox("4. 원두", bean_options, key="tasting_bean_sel")
+        else:
+            bean = st.selectbox("4. 원두", ["리허설", "커튼콜", "더블캐스트"], key="tasting_bean_fallback")
+
+    # 5. 로스팅 배치 선택 + 디개싱 자동 계산
     batch_items = _build_batch_options(roast_df, bean)
     c_batch, c_degas = st.columns([2, 1])
 
@@ -534,7 +688,7 @@ def render_tasting_input_tab(
         if batch_items:
             labels = [b["label"] for b in batch_items]
             selected_label = st.selectbox(
-                "2. 로스팅 배치 선택",
+                "5. 로스팅 배치 선택",
                 labels,
                 key=f"tasting_batch_sel_{bean}",
             )
@@ -546,56 +700,25 @@ def render_tasting_input_tab(
             roast_date = date.today()
             batch_label = f"{roast_date.isoformat()} · 기록없음"
             chosen_machine = ""
-            st.caption("2. 로스팅 배치: 아티산 기록이 없어 오늘 날짜 기준으로 계산합니다.")
+            st.caption("5. 로스팅 배치: 아티산 기록이 없어 오늘 날짜 기준으로 계산합니다.")
 
     degas_days = max(0, (date.today() - roast_date).days)
     with c_degas:
-        st.metric("3. 디개싱 기간 (자동)", f"{degas_days}일차")
-
-    method = (
-        st.pills(
-            "4. 추출 방식",
-            method_options,
-            default="드립",
-            key="tasting_method_pills",
-        )
-        or "드립"
-    )
+        st.metric("디개싱 기간 (자동)", f"{degas_days}일차")
 
     is_espresso = method == "에스프레소"
 
-    # 아래 입력 항목 전체를 st.form으로 감싸서 선택·조절 시 새로고침 방지
+    # 에스프레소일 때는 6번 레시피 + 랩타임 기록기를 폼 밖에 두어 즉시 기록 누적
+    esp_dose, esp_yield, esp_time, esp_ratio = 18.0, 36.0, 28, 2.0
+    if is_espresso:
+        st.divider()
+        esp_dose, esp_yield, esp_time, esp_ratio = _render_espresso_shot_recorder()
+        st.divider()
+
+    # 나머지 선택 항목은 st.form으로 감싸서 클릭 시 새로고침 방지
     with st.form(f"tasting_input_form_{method}", border=False):
-        author = st.selectbox("5. 작성자", team_members, key=f"tasting_author_sel_{method}")
-
         if is_espresso:
-            esp_branch = st.pills(
-                "6-1. 지점 선택",
-                branch_options,
-                default="한경점",
-                key="esp_branch_pills",
-            )
-
-            st.markdown("**6-2. 에스프레소 추출 레시피** *(추출 비율은 저장 시 자동 계산됩니다)*")
-            rc1, rc2, rc3 = st.columns(3)
-            with rc1:
-                esp_dose = st.slider("도징 (g)", 14.0, 24.0, 18.0, 0.1, format="%.1f", key="esp_dose")
-            with rc2:
-                esp_yield = st.slider("추출량 (g)", 20.0, 60.0, 36.0, 0.1, format="%.1f", key="esp_yield")
-            with rc3:
-                esp_time = st.slider("추출 시간 (초)", 15, 45, 28, 1, key="esp_time")
-
-            st.markdown("**7. 에스프레소 관능 점수 (0.0 ~ 10.0)**")
-            s1, s2, s3, s4 = st.columns(4)
-            with s1:
-                acidity = st.slider("산미 (명료도)", 0.0, 10.0, 7.0, 0.1, format="%.1f", key="esp_acidity")
-            with s2:
-                sweetness = st.slider("단맛 (카라멜)", 0.0, 10.0, 7.0, 0.1, format="%.1f", key="esp_sweetness")
-            with s3:
-                body = st.slider("바디 · 텍스처", 0.0, 10.0, 7.0, 0.1, format="%.1f", key="esp_body")
-            with s4:
-                aftertaste = st.slider("후미 · 밸런스", 0.0, 10.0, 7.0, 0.1, format="%.1f", key="esp_aftertaste")
-
+            acidity = sweetness = body = aftertaste = None
             selected_tags = []
 
             good_pills = st.pills("8-1. 좋은 점", esp_good_presets, selection_mode="multi", key="esp_good_pills")
@@ -607,12 +730,12 @@ def render_tasting_input_tab(
                 bad_extra = st.text_input("추가 메모", key="esp_bad_extra", label_visibility="collapsed")
 
             wish_pills = st.pills(
-                "8-3. 더 발현됐으면 하는 점",
-                esp_wish_presets,
+                "8-3. 오늘 메시 잡는데 아쉽거나 어려웠던 점",
+                esp_mesh_issue_presets,
                 selection_mode="multi",
                 key="esp_wish_pills",
             )
-            with st.expander("더 발현됐으면 하는 점 메모 추가 (선택)"):
+            with st.expander("오늘 메시 잡기 메모 추가 (날씨·디개싱·분쇄도 등 자유 입력)"):
                 wish_extra = st.text_input("추가 메모", key="esp_wish_extra", label_visibility="collapsed")
         else:
             st.markdown("**6. 관능 점수 (0.0 ~ 10.0)**")
@@ -653,18 +776,30 @@ def render_tasting_input_tab(
         submitted = st.form_submit_button("테이스팅 저장", type="primary", use_container_width=True)
 
     if submitted:
-        avg_score = round((acidity + sweetness + body + aftertaste) / 4.0, 2)
         good_joined = _join_selection(good_pills, good_extra)
 
         if is_espresso:
-            ratio = (esp_yield / esp_dose) if esp_dose > 0 else 0.0
-            branch_val = esp_branch or "한경점"
-            esp_recipe_line = (
-                f"[레시피] {branch_val} · {esp_dose:.1f}g → {esp_yield:.1f}g (1:{ratio:.2f}) · {esp_time}초"
-            )
-            good_final = f"{esp_recipe_line}\n{good_joined}".strip() if good_joined else esp_recipe_line
+            shot_logs = st.session_state.get("esp_shot_logs", [])
+            header_lines = [f"[지점] {branch}"]
+            if shot_logs:
+                for idx, item in enumerate(shot_logs, start=1):
+                    m_txt = f" · {item['memo']}" if item["memo"] else ""
+                    header_lines.append(
+                        f"#{idx} ({item['time']}) {item['dose']:.1f}g→{item['yield']:.1f}g (1:{item['ratio']:.2f}) · {item['sec']}초{m_txt}"
+                    )
+            else:
+                header_lines.append(
+                    f"[레시피] {esp_dose:.1f}g → {esp_yield:.1f}g (1:{esp_ratio:.2f}) · {esp_time}초"
+                )
+
+            header_block = "\n".join(header_lines)
+            good_final = f"{header_block}\n{good_joined}".strip() if good_joined else header_block
+            avg_score_val = ""
+            s_acid = s_sweet = s_body = s_after = ""
         else:
-            good_final = good_joined
+            avg_score_val = round((acidity + sweetness + body + aftertaste) / 4.0, 2)
+            s_acid, s_sweet, s_body, s_after = float(acidity), float(sweetness), float(body), float(aftertaste)
+            good_final = f"[지점] {branch}\n{good_joined}".strip() if good_joined else f"[지점] {branch}"
 
         payload = {
             "action": "add_tasting",
@@ -676,11 +811,11 @@ def render_tasting_input_tab(
             "배치라벨": batch_label,
             "디개싱일수": int(degas_days),
             "추출방식": method,
-            "산미": float(acidity),
-            "단맛": float(sweetness),
-            "바디": float(body),
-            "후미": float(aftertaste),
-            "평균점수": avg_score,
+            "산미": s_acid,
+            "단맛": s_sweet,
+            "바디": s_body,
+            "후미": s_after,
+            "평균점수": avg_score_val,
             "맛태그": _join_selection(selected_tags),
             "좋은점": good_final,
             "아쉬운점": _join_selection(bad_pills, bad_extra),
@@ -689,7 +824,11 @@ def render_tasting_input_tab(
         target_url = web_app_url or WEB_APP_URL
         try:
             post_to_sheets(target_url, payload)
-            st.success(f"저장되었습니다. ({author} · {bean} · {batch_label} · {degas_days}일차 · 평균 {avg_score:.2f})")
+            if is_espresso:
+                st.session_state["esp_shot_logs"] = []
+                st.success(f"저장되었습니다. ({branch} · {author} · {bean} · {batch_label} · {degas_days}일차)")
+            else:
+                st.success(f"저장되었습니다. ({branch} · {author} · {bean} · {batch_label} · {degas_days}일차 · 평균 {avg_score_val:.2f})")
             st.cache_data.clear()
             st.rerun(scope="app")
         except Exception as e:
