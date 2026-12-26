@@ -440,10 +440,7 @@ def _render_review_card_html(row: pd.Series) -> str:
     fb_fields = [
         ("좋은 점", clean_good),
         ("아쉬운 점", _clean_text(row.get("아쉬운점"))),
-        (
-            "조정 필요 / 더 발현됐으면 하는 점" if method == "에스프레소" else "더 발현됐으면 하는 점",
-            _clean_text(row.get("더발현됐으면하는점")),
-        ),
+        ("더 발현됐으면 하는 점", _clean_text(row.get("더발현됐으면하는점"))),
     ]
     fb_items = [
         f'<div class="fb-item">'
@@ -475,6 +472,7 @@ def _render_review_card_html(row: pd.Series) -> str:
     """
 
 
+@st.fragment
 def render_tasting_input_tab(
     roast_df=None,
     web_app_url: str = "",
@@ -487,6 +485,7 @@ def render_tasting_input_tab(
 
     team_members = ["지은", "진형", "용원", "태훈", "지현", "준엽", "홍석", "성민"]
     method_options = ["커핑", "에스프레소", "드립"]
+    branch_options = ["한경점", "대정점", "삼성점"]
 
     # 일반(커핑/드립) 프리셋
     default_flavor_tags = [
@@ -498,13 +497,18 @@ def render_tasting_input_tab(
     default_wish_presets = ["단맛 강화", "클린컵 향상", "복합성 증가", "바디 밀도 업", "후미 연장"]
 
     # 에스프레소 전용 프리셋
-    esp_flavor_tags = [
-        "다크초콜릿", "밀크초콜릿", "카라멜", "브라운슈거", "견과류", "구운아몬드",
-        "시트러스", "베리", "스파이시", "스모키/로스티", "크리미", "시럽바디",
-    ]
     esp_good_presets = ["크레마·질감 좋음", "단맛·바디 묵직함", "밸런스 안정적", "라떼 매칭 굿", "애프터 깔끔함"]
     esp_bad_presets = ["과소추출(시큼함)", "과추출(쓰고 떫음)", "바디 가벼움(워터리)", "애프터 텁텁함", "크레마 약함"]
-    esp_wish_presets = ["분쇄도 더 곱게", "분쇄도 더 굵게", "도징량 조정", "추출량(비율) 조정", "단맛·바디 강화", "디개싱 더 필요"]
+    esp_wish_presets = [
+        "배출온도 낮추기(덜 볶기)",
+        "배출온도 높이기(더 볶기)",
+        "디벨롭(DTR) 늘리기",
+        "디벨롭(DTR) 줄이기",
+        "단맛·카라멜화 강화",
+        "산미 선명도 강화",
+        "로스티·쓴맛 줄이기",
+        "바디·밀도 강화",
+    ]
 
     bean_options = []
     if isinstance(roast_df, pd.DataFrame) and not roast_df.empty:
@@ -517,12 +521,11 @@ def render_tasting_input_tab(
             }
             bean_options = _sort_korean_first(list(raw_beans))
 
-    author = st.selectbox("1. 작성자", team_members, key="tasting_author_sel")
-
+    # 동적으로 하위 목록/화면이 바뀌어야 하는 3개(원두, 배치, 추출 방식)만 폼 밖에 배치
     if bean_options:
-        bean = st.selectbox("2. 원두", bean_options, key="tasting_bean_sel")
+        bean = st.selectbox("1. 원두", bean_options, key="tasting_bean_sel")
     else:
-        bean = st.selectbox("2. 원두", ["리허설", "커튼콜", "더블캐스트"], key="tasting_bean_fallback")
+        bean = st.selectbox("1. 원두", ["리허설", "커튼콜", "더블캐스트"], key="tasting_bean_fallback")
 
     batch_items = _build_batch_options(roast_df, bean)
     c_batch, c_degas = st.columns([2, 1])
@@ -531,7 +534,7 @@ def render_tasting_input_tab(
         if batch_items:
             labels = [b["label"] for b in batch_items]
             selected_label = st.selectbox(
-                "3. 로스팅 배치 선택",
+                "2. 로스팅 배치 선택",
                 labels,
                 key=f"tasting_batch_sel_{bean}",
             )
@@ -543,15 +546,15 @@ def render_tasting_input_tab(
             roast_date = date.today()
             batch_label = f"{roast_date.isoformat()} · 기록없음"
             chosen_machine = ""
-            st.caption("3. 로스팅 배치: 아티산 기록이 없어 오늘 날짜 기준으로 계산합니다.")
+            st.caption("2. 로스팅 배치: 아티산 기록이 없어 오늘 날짜 기준으로 계산합니다.")
 
     degas_days = max(0, (date.today() - roast_date).days)
     with c_degas:
-        st.metric("4. 디개싱 기간 (자동)", f"{degas_days}일차")
+        st.metric("3. 디개싱 기간 (자동)", f"{degas_days}일차")
 
     method = (
         st.pills(
-            "5. 추출 방식",
+            "4. 추출 방식",
             method_options,
             default="드립",
             key="tasting_method_pills",
@@ -560,122 +563,105 @@ def render_tasting_input_tab(
     )
 
     is_espresso = method == "에스프레소"
-    esp_recipe_line = ""
 
-    if is_espresso:
-        st.markdown("**6. 에스프레소 추출 레시피**")
-        rc1, rc2, rc3, rc4 = st.columns([1.2, 1.2, 1.2, 1.0])
-        with rc1:
-            esp_dose = st.slider("도징 (g)", 14.0, 24.0, 18.0, 0.5, key="esp_dose")
-        with rc2:
-            esp_yield = st.slider("추출량 (g)", 20.0, 60.0, 36.0, 1.0, key="esp_yield")
-        with rc3:
-            esp_time = st.slider("추출 시간 (초)", 15, 45, 28, 1, key="esp_time")
-        with rc4:
-            ratio = (esp_yield / esp_dose) if esp_dose > 0 else 0.0
-            st.metric("추출 비율", f"1 : {ratio:.2f}")
+    # 아래 입력 항목 전체를 st.form으로 감싸서 선택·조절 시 새로고침 방지
+    with st.form(f"tasting_input_form_{method}", border=False):
+        author = st.selectbox("5. 작성자", team_members, key=f"tasting_author_sel_{method}")
 
-        ec1, ec2 = st.columns(2)
-        with ec1:
-            esp_extraction = (
-                st.pills(
-                    "추출 상태",
-                    ["과소추출", "적정추출", "과추출"],
-                    default="적정추출",
-                    key="esp_extraction_pills",
-                )
-                or "적정추출"
-            )
-        with ec2:
-            esp_balance = (
-                st.pills(
-                    "밸런스 진단",
-                    ["밸런스 완벽", "산미 우세", "쓴맛/로스티 우세", "워터리/연함", "텁텁함"],
-                    default="밸런스 완벽",
-                    key="esp_balance_pills",
-                )
-                or "밸런스 완벽"
+        if is_espresso:
+            esp_branch = st.pills(
+                "6-1. 지점 선택",
+                branch_options,
+                default="한경점",
+                key="esp_branch_pills",
             )
 
-        esp_recipe_line = (
-            f"[레시피] {esp_dose:.1f}g → {esp_yield:.0f}g (1:{ratio:.2f}) · "
-            f"{esp_time}초 · {esp_extraction} · {esp_balance}"
-        )
+            st.markdown("**6-2. 에스프레소 추출 레시피** *(추출 비율은 저장 시 자동 계산됩니다)*")
+            rc1, rc2, rc3 = st.columns(3)
+            with rc1:
+                esp_dose = st.slider("도징 (g)", 14.0, 24.0, 18.0, 0.1, format="%.1f", key="esp_dose")
+            with rc2:
+                esp_yield = st.slider("추출량 (g)", 20.0, 60.0, 36.0, 0.1, format="%.1f", key="esp_yield")
+            with rc3:
+                esp_time = st.slider("추출 시간 (초)", 15, 45, 28, 1, key="esp_time")
 
-        st.markdown("**7. 에스프레소 관능 점수 (0.0 ~ 10.0)**")
-        s1, s2, s3, s4 = st.columns(4)
-        with s1:
-            acidity = st.slider("산미 (명료도)", 0.0, 10.0, 7.0, 0.5, key="tasting_acidity")
-        with s2:
-            sweetness = st.slider("단맛 (카라멜)", 0.0, 10.0, 7.0, 0.5, key="tasting_sweetness")
-        with s3:
-            body = st.slider("바디 · 텍스처", 0.0, 10.0, 7.0, 0.5, key="tasting_body")
-        with s4:
-            aftertaste = st.slider("후미 · 밸런스", 0.0, 10.0, 7.0, 0.5, key="tasting_aftertaste")
+            st.markdown("**7. 에스프레소 관능 점수 (0.0 ~ 10.0)**")
+            s1, s2, s3, s4 = st.columns(4)
+            with s1:
+                acidity = st.slider("산미 (명료도)", 0.0, 10.0, 7.0, 0.1, format="%.1f", key="esp_acidity")
+            with s2:
+                sweetness = st.slider("단맛 (카라멜)", 0.0, 10.0, 7.0, 0.1, format="%.1f", key="esp_sweetness")
+            with s3:
+                body = st.slider("바디 · 텍스처", 0.0, 10.0, 7.0, 0.1, format="%.1f", key="esp_body")
+            with s4:
+                aftertaste = st.slider("후미 · 밸런스", 0.0, 10.0, 7.0, 0.1, format="%.1f", key="esp_aftertaste")
 
-        selected_tags = st.pills(
-            "8. 에스프레소 맛태그 (여러 개 선택 가능)",
-            esp_flavor_tags,
-            selection_mode="multi",
-            key="esp_tags_pills",
-        )
+            selected_tags = []
 
-        good_pills = st.pills("9-1. 좋은 점", esp_good_presets, selection_mode="multi", key="esp_good_pills")
-        with st.expander("좋은 점 메모 추가 (선택)"):
-            good_extra = st.text_input("추가 메모", key="esp_good_extra", label_visibility="collapsed")
+            good_pills = st.pills("8-1. 좋은 점", esp_good_presets, selection_mode="multi", key="esp_good_pills")
+            with st.expander("좋은 점 메모 추가 (선택)"):
+                good_extra = st.text_input("추가 메모", key="esp_good_extra", label_visibility="collapsed")
 
-        bad_pills = st.pills("9-2. 아쉬운 점", esp_bad_presets, selection_mode="multi", key="esp_bad_pills")
-        with st.expander("아쉬운 점 메모 추가 (선택)"):
-            bad_extra = st.text_input("추가 메모", key="esp_bad_extra", label_visibility="collapsed")
+            bad_pills = st.pills("8-2. 아쉬운 점", esp_bad_presets, selection_mode="multi", key="esp_bad_pills")
+            with st.expander("아쉬운 점 메모 추가 (선택)"):
+                bad_extra = st.text_input("추가 메모", key="esp_bad_extra", label_visibility="collapsed")
 
-        wish_pills = st.pills(
-            "9-3. 조정 필요 / 더 발현됐으면 하는 점",
-            esp_wish_presets,
-            selection_mode="multi",
-            key="esp_wish_pills",
-        )
-        with st.expander("조정 메모 추가 (선택)"):
-            wish_extra = st.text_input("추가 메모", key="esp_wish_extra", label_visibility="collapsed")
-    else:
-        st.markdown("**6. 관능 점수 (0.0 ~ 10.0)**")
-        s1, s2, s3, s4 = st.columns(4)
-        with s1:
-            acidity = st.slider("산미", 0.0, 10.0, 7.0, 0.5, key="tasting_acidity")
-        with s2:
-            sweetness = st.slider("단맛", 0.0, 10.0, 7.0, 0.5, key="tasting_sweetness")
-        with s3:
-            body = st.slider("바디", 0.0, 10.0, 7.0, 0.5, key="tasting_body")
-        with s4:
-            aftertaste = st.slider("후미", 0.0, 10.0, 7.0, 0.5, key="tasting_aftertaste")
+            wish_pills = st.pills(
+                "8-3. 더 발현됐으면 하는 점",
+                esp_wish_presets,
+                selection_mode="multi",
+                key="esp_wish_pills",
+            )
+            with st.expander("더 발현됐으면 하는 점 메모 추가 (선택)"):
+                wish_extra = st.text_input("추가 메모", key="esp_wish_extra", label_visibility="collapsed")
+        else:
+            st.markdown("**6. 관능 점수 (0.0 ~ 10.0)**")
+            s1, s2, s3, s4 = st.columns(4)
+            with s1:
+                acidity = st.slider("산미", 0.0, 10.0, 7.0, 0.5, key="tasting_acidity")
+            with s2:
+                sweetness = st.slider("단맛", 0.0, 10.0, 7.0, 0.5, key="tasting_sweetness")
+            with s3:
+                body = st.slider("바디", 0.0, 10.0, 7.0, 0.5, key="tasting_body")
+            with s4:
+                aftertaste = st.slider("후미", 0.0, 10.0, 7.0, 0.5, key="tasting_aftertaste")
 
-        selected_tags = st.pills(
-            "7. 맛태그 (여러 개 선택 가능)",
-            default_flavor_tags,
-            selection_mode="multi",
-            key="tasting_tags_pills",
-        )
+            selected_tags = st.pills(
+                "7. 맛태그 (여러 개 선택 가능)",
+                default_flavor_tags,
+                selection_mode="multi",
+                key="tasting_tags_pills",
+            )
 
-        good_pills = st.pills("8-1. 좋은 점", default_good_presets, selection_mode="multi", key="tasting_good_pills")
-        with st.expander("좋은 점 메모 추가 (선택)"):
-            good_extra = st.text_input("추가 메모", key="tasting_good_extra", label_visibility="collapsed")
+            good_pills = st.pills("8-1. 좋은 점", default_good_presets, selection_mode="multi", key="tasting_good_pills")
+            with st.expander("좋은 점 메모 추가 (선택)"):
+                good_extra = st.text_input("추가 메모", key="tasting_good_extra", label_visibility="collapsed")
 
-        bad_pills = st.pills("8-2. 아쉬운 점", default_bad_presets, selection_mode="multi", key="tasting_bad_pills")
-        with st.expander("아쉬운 점 메모 추가 (선택)"):
-            bad_extra = st.text_input("추가 메모", key="tasting_bad_extra", label_visibility="collapsed")
+            bad_pills = st.pills("8-2. 아쉬운 점", default_bad_presets, selection_mode="multi", key="tasting_bad_pills")
+            with st.expander("아쉬운 점 메모 추가 (선택)"):
+                bad_extra = st.text_input("추가 메모", key="tasting_bad_extra", label_visibility="collapsed")
 
-        wish_pills = st.pills(
-            "8-3. 더 발현됐으면 하는 점",
-            default_wish_presets,
-            selection_mode="multi",
-            key="tasting_wish_pills",
-        )
-        with st.expander("더 발현됐으면 하는 점 메모 추가 (선택)"):
-            wish_extra = st.text_input("추가 메모", key="tasting_wish_extra", label_visibility="collapsed")
+            wish_pills = st.pills(
+                "8-3. 더 발현됐으면 하는 점",
+                default_wish_presets,
+                selection_mode="multi",
+                key="tasting_wish_pills",
+            )
+            with st.expander("더 발현됐으면 하는 점 메모 추가 (선택)"):
+                wish_extra = st.text_input("추가 메모", key="tasting_wish_extra", label_visibility="collapsed")
 
-    if st.button("테이스팅 저장", type="primary", use_container_width=True, key="tasting_save_btn"):
+        submitted = st.form_submit_button("테이스팅 저장", type="primary", use_container_width=True)
+
+    if submitted:
         avg_score = round((acidity + sweetness + body + aftertaste) / 4.0, 2)
         good_joined = _join_selection(good_pills, good_extra)
-        if is_espresso and esp_recipe_line:
+
+        if is_espresso:
+            ratio = (esp_yield / esp_dose) if esp_dose > 0 else 0.0
+            branch_val = esp_branch or "한경점"
+            esp_recipe_line = (
+                f"[레시피] {branch_val} · {esp_dose:.1f}g → {esp_yield:.1f}g (1:{ratio:.2f}) · {esp_time}초"
+            )
             good_final = f"{esp_recipe_line}\n{good_joined}".strip() if good_joined else esp_recipe_line
         else:
             good_final = good_joined
@@ -704,10 +690,8 @@ def render_tasting_input_tab(
         try:
             post_to_sheets(target_url, payload)
             st.success(f"저장되었습니다. ({author} · {bean} · {batch_label} · {degas_days}일차 · 평균 {avg_score:.2f})")
-            if callable(on_data_changed):
-                on_data_changed()
-            else:
-                st.cache_data.clear()
+            st.cache_data.clear()
+            st.rerun(scope="app")
         except Exception as e:
             st.error(f"테이스팅 저장 실패: {e}")
 
