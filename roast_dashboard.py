@@ -19,10 +19,10 @@ st.set_page_config(
     page_title="CRACKERS COFFEE ROASTERS | Roasting & Tasting Lab",
     page_icon="☕",
     layout="wide",
-    initial_sidebar_state="collapsed",
+    initial_sidebar_state="expanded",
 )
 
-# 다크 데이터 랩 전역 스타일
+# 다크 데이터 랩 전역 스타일 (상단 여백 확보 + 사이드바 메뉴 스타일링)
 st.markdown(
     """
     <style>
@@ -33,18 +33,30 @@ st.markdown(
         color: #E6EDF3;
         font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
       }
+
+      /* Streamlit Cloud 상단 툴바에 가려지지 않도록 상단 패딩 충분히 확보 */
       .block-container {
-        padding-top: 1.2rem !important;
-        padding-bottom: 2rem !important;
+        padding-top: 3.6rem !important;
+        padding-bottom: 2.5rem !important;
         max-width: 1440px;
       }
 
-      /* 상단 컴팩트 브랜드 헤더 */
-      .lab-topbar {
+      /* 사이드바 다크 랩 스타일 */
+      section[data-testid="stSidebar"] {
+        background-color: #0F141D !important;
+        border-right: 1px solid #1E2633 !important;
+      }
+      section[data-testid="stSidebar"] .block-container {
+        padding-top: 1.4rem !important;
+      }
+
+      .lab-sidebar-brand {
         display: flex;
         align-items: center;
-        gap: 12px;
-        padding: 4px 0 8px 0;
+        gap: 11px;
+        padding: 4px 2px 14px 2px;
+        border-bottom: 1px solid #1E2633;
+        margin-bottom: 14px;
       }
       .lab-logo-icon {
         width: 36px;
@@ -56,22 +68,52 @@ st.markdown(
         align-items: center;
         justify-content: center;
         font-size: 1.15rem;
+        flex-shrink: 0;
       }
       .lab-brand-name {
-        font-size: 1.02rem;
+        font-size: 0.94rem;
         font-weight: 700;
         color: #F0F6FC;
-        letter-spacing: 0.03em;
-        line-height: 1.2;
+        letter-spacing: 0.02em;
+        line-height: 1.25;
       }
       .lab-brand-sub {
         font-family: 'JetBrains Mono', monospace;
-        font-size: 0.70rem;
+        font-size: 0.65rem;
         color: #7D8590;
-        letter-spacing: 0.08em;
+        letter-spacing: 0.07em;
       }
 
-      /* 새로고침 버튼 스타일 */
+      /* 사이드바 라디오 메뉴를 깔끔한 네비게이션 버튼처럼 스타일링 */
+      section[data-testid="stSidebar"] div[role="radiogroup"] {
+        gap: 6px;
+      }
+      section[data-testid="stSidebar"] div[role="radiogroup"] > label {
+        background-color: transparent;
+        border: 1px solid transparent;
+        border-radius: 9px;
+        padding: 9px 12px !important;
+        margin: 0 !important;
+        transition: all 0.15s ease;
+        cursor: pointer;
+      }
+      section[data-testid="stSidebar"] div[role="radiogroup"] > label:hover {
+        background-color: #161E2B;
+        border-color: #263040;
+      }
+      section[data-testid="stSidebar"] div[role="radiogroup"] > label:has(input:checked) {
+        background-color: #182230;
+        border: 1px solid rgba(16, 185, 129, 0.45);
+      }
+      section[data-testid="stSidebar"] div[role="radiogroup"] > label:has(input:checked) p {
+        color: #10B981 !important;
+        font-weight: 600 !important;
+      }
+      section[data-testid="stSidebar"] div[role="radiogroup"] > label > div:first-child {
+        display: none;
+      }
+
+      /* 버튼 스타일 */
       .stButton > button {
         background-color: #131822 !important;
         color: #E6EDF3 !important;
@@ -86,35 +128,6 @@ st.markdown(
         border-color: #10B981 !important;
         color: #10B981 !important;
         background-color: #16202A !important;
-      }
-
-      /* 상단 탭 네비게이션 */
-      .stTabs [data-baseweb="tab-list"] {
-        gap: 6px;
-        background-color: #0F141D;
-        padding: 5px;
-        border-radius: 10px;
-        border: 1px solid #1E2633;
-        margin-top: 4px;
-      }
-      .stTabs [data-baseweb="tab"] {
-        height: 36px;
-        border-radius: 7px;
-        padding: 0 14px;
-        font-size: 0.85rem;
-        font-weight: 500;
-        color: #8B949E;
-        background-color: transparent;
-        border: none;
-      }
-      .stTabs [aria-selected="true"] {
-        background-color: #182230 !important;
-        color: #10B981 !important;
-        border: 1px solid rgba(16, 185, 129, 0.35) !important;
-        font-weight: 600 !important;
-      }
-      .stTabs [data-baseweb="tab-highlight"] {
-        display: none;
       }
 
       /* 하단 미니멀 푸터 */
@@ -142,25 +155,6 @@ def refresh_sheets_and_rerun():
     st.rerun()
 
 
-# 상단 헤더 + 우측 새로고침 툴바
-h_left, h_right = st.columns([4, 1.3], vertical_alignment="center")
-with h_left:
-    st.markdown(
-        """
-        <div class="lab-topbar">
-          <div class="lab-logo-icon">☕</div>
-          <div>
-            <div class="lab-brand-name">CRACKERS COFFEE ROASTERS</div>
-            <div class="lab-brand-sub">ROASTING &amp; TASTING DATA LAB</div>
-          </div>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
-with h_right:
-    if st.button("🔄 구글 시트 최신 데이터 새로고침", use_container_width=True):
-        refresh_sheets_and_rerun()
-
 sheets_data, err_msg = fetch_all_sheets(WEB_APP_URL)
 if err_msg:
     st.error(err_msg)
@@ -184,38 +178,55 @@ df_all_roasts = (
     else pd.DataFrame()
 )
 
-# '2. 오늘의 로스팅 가이드'는 tab_upload_guide.py에 유지한 채 대시보드 표시만 잠시 숨김
-tab1, tab3, tab4, tab5, tab6 = st.tabs([
-    "📤 1. 로스팅 업로드",
-    # "🧭 2. 오늘의 로스팅 가이드",
-    "📱 3. 테이스팅 입력",
-    "💬 4. 팀 테이스팅 리뷰",
-    "🔧 5. 로스터 조정 노트 & 커브 비교",
-    "⚙️ 6. 데이터 관리 (수정/삭제)",
-])
+MENU_ITEMS = [
+    "📱 1. 테이스팅 입력",
+    "💬 2. 팀 테이스팅 리뷰",
+    "📤 3. 로스팅 업로드",
+    "🔧 4. 로스터 조정 노트 & 커브 비교",
+    "⚙️ 5. 데이터 관리 (수정/삭제)",
+]
 
-with tab1:
-    render_upload_tab(WEB_APP_URL, sheets_data, machine_tabs, df_presets, refresh_sheets_and_rerun)
+with st.sidebar:
+    st.markdown(
+        """
+        <div class="lab-sidebar-brand">
+          <div class="lab-logo-icon">☕</div>
+          <div>
+            <div class="lab-brand-name">CRACKERS COFFEE</div>
+            <div class="lab-brand-sub">ROASTING &amp; TASTING LAB</div>
+          </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
 
-# with tab2:
-#     render_guide_tab(sheets_data, machine_tabs, df_tasting, df_notes)
+    selected_menu = st.radio(
+        "메뉴 선택",
+        MENU_ITEMS,
+        index=0,
+        label_visibility="collapsed",
+        key="main_sidebar_nav",
+    )
 
-with tab3:
+    st.markdown("<div style='height: 16px;'></div>", unsafe_allow_html=True)
+    if st.button("🔄 구글 시트 최신 데이터 새로고침", use_container_width=True):
+        refresh_sheets_and_rerun()
+
+if selected_menu == MENU_ITEMS[0]:
     render_tasting_input_tab(
         roast_df=df_all_roasts,
         web_app_url=WEB_APP_URL,
         on_data_changed=refresh_sheets_and_rerun,
     )
-
-with tab4:
+elif selected_menu == MENU_ITEMS[1]:
     render_tasting_review_tab(df_tasting, df_all_roasts)
-
-with tab5:
+elif selected_menu == MENU_ITEMS[2]:
+    render_upload_tab(WEB_APP_URL, sheets_data, machine_tabs, df_presets, refresh_sheets_and_rerun)
+elif selected_menu == MENU_ITEMS[3]:
     render_notes_and_csv_tab(
         WEB_APP_URL, sheets_data, machine_tabs, df_all_roasts, df_tasting, refresh_sheets_and_rerun
     )
-
-with tab6:
+elif selected_menu == MENU_ITEMS[4]:
     render_admin_tab(
         WEB_APP_URL, DELETE_PASSWORD, sheets_data, machine_tabs, df_tasting, df_notes, refresh_sheets_and_rerun
     )

@@ -11,6 +11,76 @@ from charts_lab import (
 from config_and_sheets import WEB_APP_URL, post_to_sheets
 
 
+def _inject_wheel_picker_css():
+    st.markdown(
+        """
+        <style>
+          .wheel-card-title {
+            text-align: center;
+            font-size: 0.80rem;
+            font-weight: 600;
+            color: #9FB1C8;
+            margin-bottom: 6px;
+            letter-spacing: 0.02em;
+          }
+          .wheel-drum {
+            background: linear-gradient(180deg, #0D1118 0%, #151C28 50%, #0D1118 100%);
+            border: 1px solid #232C3B;
+            border-radius: 12px;
+            padding: 8px 6px;
+            margin: 6px 0;
+            text-align: center;
+            font-family: 'JetBrains Mono', monospace;
+            font-variant-numeric: tabular-nums;
+            user-select: none;
+          }
+          .wheel-ghost {
+            font-size: 0.86rem;
+            color: #4B5563;
+            line-height: 1.5;
+          }
+          .wheel-active {
+            font-size: 1.55rem;
+            font-weight: 700;
+            color: #10B981;
+            line-height: 1.35;
+            margin: 3px 0;
+            padding: 4px 0;
+            border-top: 1px solid rgba(16, 185, 129, 0.35);
+            border-bottom: 1px solid rgba(16, 185, 129, 0.35);
+            background: rgba(16, 185, 129, 0.06);
+          }
+          .wheel-unit {
+            font-size: 0.88rem;
+            font-weight: 500;
+            color: #8B949E;
+            margin-left: 2px;
+          }
+          .ratio-banner {
+            background: #131822;
+            border: 1px solid #232A36;
+            border-radius: 10px;
+            padding: 10px 14px;
+            margin: 10px 0 12px 0;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 8px;
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 0.85rem;
+            color: #E6EDF3;
+          }
+          .ratio-pill {
+            color: #10B981;
+            font-weight: 700;
+          }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
 def _inject_review_css():
     st.markdown(
         """
@@ -498,69 +568,153 @@ def _render_review_card_html(row: pd.Series) -> str:
     """
 
 
+def _step_value(state_key: str, delta: float, min_val: float, max_val: float, is_int: bool = False):
+    cur = st.session_state.get(state_key, min_val)
+    nxt = max(min_val, min(max_val, cur + delta))
+    st.session_state[state_key] = int(round(nxt)) if is_int else round(nxt, 1)
+
+
+def _render_wheel_dial(
+    title: str,
+    state_key: str,
+    unit: str,
+    min_val: float,
+    max_val: float,
+    big_step: float,
+    small_step: float,
+    is_int: bool = False,
+):
+    """알람/타이머 휠 다이얼 스타일 컨트롤 (상하 위/아래 버튼 + 중앙 드럼 숫자 표시)"""
+    val = st.session_state[state_key]
+
+    st.markdown(f'<div class="wheel-card-title">{html.escape(title)}</div>', unsafe_allow_html=True)
+
+    big_lbl = f"+{int(big_step)}" if is_int else f"+{big_step:g}"
+    small_lbl = f"+{int(small_step)}" if is_int else f"+{small_step:g}"
+    big_neg_lbl = f"-{int(big_step)}" if is_int else f"-{big_step:g}"
+    small_neg_lbl = f"-{int(small_step)}" if is_int else f"-{small_step:g}"
+
+    u1, u2 = st.columns(2, gap="small")
+    with u1:
+        st.button(
+            f"▲ {big_lbl}",
+            key=f"{state_key}_up_big",
+            use_container_width=True,
+            on_click=_step_value,
+            args=(state_key, big_step, min_val, max_val, is_int),
+        )
+    with u2:
+        st.button(
+            f"▲ {small_lbl}",
+            key=f"{state_key}_up_small",
+            use_container_width=True,
+            on_click=_step_value,
+            args=(state_key, small_step, min_val, max_val, is_int),
+        )
+
+    if is_int:
+        prev_str = f"{int(val - small_step)}" if val - small_step >= min_val else "·"
+        cur_str = f"{int(val)}"
+        next_str = f"{int(val + small_step)}" if val + small_step <= max_val else "·"
+    else:
+        prev_str = f"{val - small_step:.1f}" if val - small_step >= min_val - 1e-9 else "·"
+        cur_str = f"{val:.1f}"
+        next_str = f"{val + small_step:.1f}" if val + small_step <= max_val + 1e-9 else "·"
+
+    st.markdown(
+        f"""
+        <div class="wheel-drum">
+          <div class="wheel-ghost">{prev_str}</div>
+          <div class="wheel-active">{cur_str}<span class="wheel-unit">{html.escape(unit)}</span></div>
+          <div class="wheel-ghost">{next_str}</div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    d1, d2 = st.columns(2, gap="small")
+    with d1:
+        st.button(
+            f"▼ {big_neg_lbl}",
+            key=f"{state_key}_dn_big",
+            use_container_width=True,
+            on_click=_step_value,
+            args=(state_key, -big_step, min_val, max_val, is_int),
+        )
+    with d2:
+        st.button(
+            f"▼ {small_neg_lbl}",
+            key=f"{state_key}_dn_small",
+            use_container_width=True,
+            on_click=_step_value,
+            args=(state_key, -small_step, min_val, max_val, is_int),
+        )
+
+
 @st.fragment
 def _render_espresso_shot_recorder():
-    """알람 설정 방식(정수 + 소수 선택) 레시피 입력 및 랩타임식 샷 기록 누적"""
-    st.markdown("**6. 에스프레소 추출 레시피** *(알람 설정처럼 숫자를 터치해 선택하세요)*")
+    """알람/타이머 스타일 다이얼 레시피 입력 및 랩타임식 샷 기록 누적"""
+    _inject_wheel_picker_css()
+    st.markdown("**6. 에스프레소 추출 레시피** *(알람/타이머처럼 ▲▼ 버튼으로 숫자를 맞추세요)*")
 
     if "esp_shot_logs" not in st.session_state:
         st.session_state["esp_shot_logs"] = []
+    if "esp_dose_val" not in st.session_state:
+        st.session_state["esp_dose_val"] = 18.0
+    if "esp_yield_val" not in st.session_state:
+        st.session_state["esp_yield_val"] = 36.0
+    if "esp_time_val" not in st.session_state:
+        st.session_state["esp_time_val"] = 28
 
-    c_dose, c_yield, c_time = st.columns(3)
+    c_dose, c_yield, c_time = st.columns(3, gap="medium")
     with c_dose:
-        st.caption("도징 (g)")
-        d1, d2 = st.columns(2)
-        with d1:
-            dose_int = st.selectbox(
-                "도징 정수",
-                list(range(14, 25)),
-                index=4,  # 18g
-                key="esp_dose_int",
-                label_visibility="collapsed",
-            )
-        with d2:
-            dose_dec = st.selectbox(
-                "도징 소수",
-                [f".{i}" for i in range(10)],
-                index=0,
-                key="esp_dose_dec",
-                label_visibility="collapsed",
-            )
-        esp_dose = round(float(f"{dose_int}{dose_dec}"), 1)
-
+        _render_wheel_dial(
+            title="도징 (g)",
+            state_key="esp_dose_val",
+            unit="g",
+            min_val=10.0,
+            max_val=30.0,
+            big_step=1.0,
+            small_step=0.1,
+            is_int=False,
+        )
     with c_yield:
-        st.caption("추출량 (g)")
-        y1, y2 = st.columns(2)
-        with y1:
-            yield_int = st.selectbox(
-                "추출량 정수",
-                list(range(20, 61)),
-                index=16,  # 36g
-                key="esp_yield_int",
-                label_visibility="collapsed",
-            )
-        with y2:
-            yield_dec = st.selectbox(
-                "추출량 소수",
-                [f".{i}" for i in range(10)],
-                index=0,
-                key="esp_yield_dec",
-                label_visibility="collapsed",
-            )
-        esp_yield = round(float(f"{yield_int}{yield_dec}"), 1)
-
+        _render_wheel_dial(
+            title="추출량 (g)",
+            state_key="esp_yield_val",
+            unit="g",
+            min_val=15.0,
+            max_val=80.0,
+            big_step=1.0,
+            small_step=0.1,
+            is_int=False,
+        )
     with c_time:
-        st.caption("추출 시간 (초)")
-        esp_time = st.selectbox(
-            "추출 시간",
-            list(range(15, 46)),
-            index=13,  # 28초
-            format_func=lambda x: f"{x}초",
-            key="esp_time_sec",
-            label_visibility="collapsed",
+        _render_wheel_dial(
+            title="추출 시간 (초)",
+            state_key="esp_time_val",
+            unit="초",
+            min_val=10,
+            max_val=60,
+            big_step=5,
+            small_step=1,
+            is_int=True,
         )
 
+    esp_dose = float(st.session_state["esp_dose_val"])
+    esp_yield = float(st.session_state["esp_yield_val"])
+    esp_time = int(st.session_state["esp_time_val"])
     ratio = (esp_yield / esp_dose) if esp_dose > 0 else 0.0
+
+    st.markdown(
+        f"""
+        <div class="ratio-banner">
+          <span>현재 레시피: <strong>{esp_dose:.1f}g → {esp_yield:.1f}g · {esp_time}초</strong></span>
+          <span class="ratio-pill">추출 비율 1 : {ratio:.2f}</span>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
 
     b1, b2, b3 = st.columns([2.2, 1.3, 1.0])
     with b1:
@@ -585,9 +739,6 @@ def _render_espresso_shot_recorder():
         if st.button("🗑️ 기록 비우기", use_container_width=True, key="btn_clear_esp_shots"):
             st.session_state["esp_shot_logs"] = []
 
-    st.caption(f"현재 선택값: **{esp_dose:.1f}g → {esp_yield:.1f}g (1 : {ratio:.2f}) · {esp_time}초**")
-
-    # 누적된 샷 기록(랩타임 리스트) 표시
     logs = st.session_state.get("esp_shot_logs", [])
     if logs:
         st.markdown("**⏱️ 추출 점검 기록 (랩타임)**")
