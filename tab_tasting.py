@@ -761,7 +761,7 @@ def render_tasting_input_tab(
     **kwargs,
 ):
     st.subheader("📝 테이스팅 기록 입력")
-    st.caption("스마트폰·PC 모두 키보드 없이 터치 선택만으로 입력할 수 있습니다.")
+    st.caption("태블릿·스마트폰에서도 키보드 없이 터치 선택만으로 입력할 수 있습니다.")
 
     branch_options = ["한경점", "대정점", "삼성점"]
     method_options = ["에스프레소", "커핑", "드립"]
@@ -800,8 +800,10 @@ def render_tasting_input_tab(
                 if _clean_text(v)
             }
             bean_options = _sort_korean_first(list(raw_beans))
+    if not bean_options:
+        bean_options = ["리허설", "커튼콜", "더블캐스트"]
 
-    # 1. 지점 선택 / 2. 추출 방식
+    # 1. 지점 선택 / 2. 추출 방식 (터치 버튼 — 키보드 미표시)
     c_top1, c_top2 = st.columns(2)
     with c_top1:
         branch = (
@@ -824,28 +826,64 @@ def render_tasting_input_tab(
             or "에스프레소"
         )
 
-    # 3. 작성자 / 4. 원두
-    c_mid1, c_mid2 = st.columns(2)
-    with c_mid1:
-        author = st.selectbox("3. 작성자", team_members, key="tasting_author_sel")
-    with c_mid2:
-        if bean_options:
-            bean = st.selectbox("4. 원두", bean_options, key="tasting_bean_sel")
-        else:
-            bean = st.selectbox("4. 원두", ["리허설", "커튼콜", "더블캐스트"], key="tasting_bean_fallback")
+    # 3. 작성자 (터치 버튼 — 태블릿 키보드 미표시)
+    author = (
+        st.pills(
+            "3. 작성자",
+            team_members,
+            default=team_members[0],
+            key="tasting_author_pills",
+        )
+        or team_members[0]
+    )
 
-    # 5. 로스팅 배치 선택 + 디개싱 자동 계산
+    # 4. 원두 (터치 버튼 — 태블릿 키보드 미표시)
+    bean = (
+        st.pills(
+            "4. 원두",
+            bean_options,
+            default=bean_options[0],
+            key="tasting_bean_pills",
+        )
+        or bean_options[0]
+    )
+
+    # 5. 로스팅 배치 선택 + 디개싱 자동 계산 (터치 버튼 / 라디오 — 태블릿 키보드 미표시)
     batch_items = _build_batch_options(roast_df, bean)
-    c_batch, c_degas = st.columns([2, 1])
+    c_batch, c_degas = st.columns([2.6, 1])
 
     with c_batch:
         if batch_items:
             labels = [b["label"] for b in batch_items]
-            selected_label = st.selectbox(
-                "5. 로스팅 배치 선택",
-                labels,
-                key=f"tasting_batch_sel_{bean}",
+            recent_labels = labels[:6]
+            older_labels = labels[6:]
+
+            selected_recent = st.pills(
+                "5. 로스팅 배치 선택 (최근 6건)",
+                recent_labels,
+                default=recent_labels[0],
+                key=f"tasting_batch_pills_{bean}",
             )
+
+            selected_label = selected_recent or recent_labels[0]
+
+            if older_labels:
+                with st.expander(f"이전 배치 더보기 ({len(older_labels)}건)"):
+                    use_older = st.checkbox(
+                        "이전 배치에서 선택하기",
+                        value=False,
+                        key=f"tasting_use_older_{bean}",
+                    )
+                    older_pick = st.radio(
+                        "이전 배치 목록",
+                        older_labels,
+                        index=0,
+                        label_visibility="collapsed",
+                        key=f"tasting_batch_older_{bean}",
+                    )
+                    if use_older and older_pick:
+                        selected_label = older_pick
+
             chosen = next((b for b in batch_items if b["label"] == selected_label), batch_items[0])
             roast_date = chosen["date"]
             batch_label = chosen["label"]
@@ -1011,28 +1049,38 @@ def render_tasting_review_tab(tasting_df, roast_df=None, *args, **kwargs):
     }
     df = tasting_df.rename(columns=col_map).copy()
 
-    c_f1, c_f2, c_f3 = st.columns([2, 1, 1])
+    # 리뷰 필터도 태블릿 키보드가 뜨지 않도록 터치 버튼(st.pills)으로 구성
+    beans = (
+        ["전체"] + _sort_korean_first(df["원두"].dropna().astype(str).unique().tolist())
+        if "원두" in df.columns
+        else ["전체"]
+    )
+    sel_bean = (
+        st.pills("원두 필터", beans, default="전체", key="review_bean_pills")
+        or "전체"
+    )
+
+    c_f1, c_f2 = st.columns(2)
     with c_f1:
-        beans = (
-            ["전체"] + sorted(df["원두"].dropna().astype(str).unique().tolist())
-            if "원두" in df.columns
-            else ["전체"]
-        )
-        sel_bean = st.selectbox("원두 필터", beans, key="review_bean")
-    with c_f2:
         methods = (
             ["전체"] + sorted(df["추출방식"].dropna().astype(str).unique().tolist())
             if "추출방식" in df.columns
             else ["전체"]
         )
-        sel_method = st.selectbox("추출 방식", methods, key="review_method")
-    with c_f3:
+        sel_method = (
+            st.pills("추출 방식", methods, default="전체", key="review_method_pills")
+            or "전체"
+        )
+    with c_f2:
         authors = (
             ["전체"] + sorted(df["작성자"].dropna().astype(str).unique().tolist())
             if "작성자" in df.columns
             else ["전체"]
         )
-        sel_author = st.selectbox("작성자", authors, key="review_author")
+        sel_author = (
+            st.pills("작성자", authors, default="전체", key="review_author_pills")
+            or "전체"
+        )
 
     filtered = df.copy()
     if sel_bean != "전체" and "원두" in filtered.columns:
@@ -1097,10 +1145,14 @@ def render_tasting_review_tab(tasting_df, roast_df=None, *args, **kwargs):
         if isinstance(roast_df, pd.DataFrame) and not roast_df.empty:
             metric_candidates = [c for c in ("DTR(%)", "배출 BT(°C)", "평균 RoR(TP→1차)") if c in roast_df.columns]
             if metric_candidates:
-                sel_metric = st.selectbox(
-                    "로스팅 지표 vs 팀 평점 비교 기준",
-                    metric_candidates,
-                    key="review_roast_scatter_metric",
+                sel_metric = (
+                    st.pills(
+                        "로스팅 지표 vs 팀 평점 비교 기준",
+                        metric_candidates,
+                        default=metric_candidates[0],
+                        key="review_roast_scatter_metric_pills",
+                    )
+                    or metric_candidates[0]
                 )
                 scatter_fig = make_roast_vs_score_figure(filtered, roast_df, x_metric=sel_metric)
                 if scatter_fig is not None:
