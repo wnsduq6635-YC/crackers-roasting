@@ -18,12 +18,22 @@ WEB_APP_URL = st.secrets.get(
 # 시스템 전용 시트 목록 (머신 시트 자동 분류 시 제외)
 SYSTEM_SHEETS = {
     "테이스팅_피드백",
+    "테이스팅_에스프레소",
+    "테이스팅_커핑",
+    "테이스팅_드립",
     "로스터_조정노트",
     "프로밧_화력프리셋",
     "원두_별칭설정",
     "설정",
     "config",
 }
+
+TASTING_SHEETS = [
+    "테이스팅_에스프레소",
+    "테이스팅_커핑",
+    "테이스팅_드립",
+    "테이스팅_피드백",
+]
 
 DEFAULT_BEAN_ALIASES = BEAN_NAME_ALIASES
 
@@ -179,6 +189,18 @@ def sheet_to_df(sheets_data: dict, sheet_name: str) -> pd.DataFrame:
         df["원두"] = df["원두"].apply(lambda x: normalize_bean_label(x, alias_map))
 
     return df
+
+
+def load_all_tasting_df(sheets_data: dict) -> pd.DataFrame:
+    """추출방식별 테이스팅 시트(에스프레소/커핑/드립)와 기존 통합 시트를 합쳐 반환합니다."""
+    frames = []
+    for s_name in TASTING_SHEETS:
+        df_part = sheet_to_df(sheets_data, s_name)
+        if not df_part.empty:
+            df_part = df_part.copy()
+            df_part["_sheet_name"] = s_name
+            frames.append(df_part)
+    return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
 
 
 def post_to_sheets(web_app_url: str, payload: dict):

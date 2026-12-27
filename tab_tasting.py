@@ -391,6 +391,7 @@ def _extract_recipe_block(good_text: str) -> tuple[str, str]:
 
 def _render_review_card_html(row: pd.Series) -> str:
     bean = html.escape(_clean_text(row.get("원두")) or "원두 미상")
+    branch = _clean_text(row.get("지점"))
     method = _clean_text(row.get("추출방식"))
     machine = _clean_text(row.get("머신"))
     roast_date = html.escape(_clean_text(row.get("로스팅날짜")) or "-")
@@ -411,6 +412,8 @@ def _render_review_card_html(row: pd.Series) -> str:
         score_html = f'<div class="score-label">평균 점수</div><div class="score-num {score_cls}">{avg_score_opt:.2f}</div>'
 
     badges = ""
+    if branch:
+        badges += f'<span class="meta-badge">{html.escape(branch)}</span>'
     if method:
         badges += f'<span class="meta-badge">{html.escape(method)}</span>'
     if machine:
@@ -780,7 +783,7 @@ def render_tasting_input_tab(
 
         if is_espresso:
             shot_logs = st.session_state.get("esp_shot_logs", [])
-            header_lines = [f"[지점] {branch}"]
+            header_lines = []
             if shot_logs:
                 for idx, item in enumerate(shot_logs, start=1):
                     m_txt = f" · {item['memo']}" if item["memo"] else ""
@@ -799,11 +802,13 @@ def render_tasting_input_tab(
         else:
             avg_score_val = round((acidity + sweetness + body + aftertaste) / 4.0, 2)
             s_acid, s_sweet, s_body, s_after = float(acidity), float(sweetness), float(body), float(aftertaste)
-            good_final = f"[지점] {branch}\n{good_joined}".strip() if good_joined else f"[지점] {branch}"
+            good_final = good_joined
 
         payload = {
             "action": "add_tasting",
             "sheet": "tasting",
+            "sheet_name": f"테이스팅_{method}",
+            "지점": branch,
             "작성자": author,
             "원두": bean,
             "머신": chosen_machine,

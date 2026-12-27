@@ -7,6 +7,7 @@ from config_and_sheets import (
     WEB_APP_URL,
     fetch_all_sheets,
     get_machine_list,
+    load_all_tasting_df,
     sheet_to_df,
 )
 from tab_notes_admin import render_admin_tab, render_notes_and_csv_tab
@@ -166,7 +167,7 @@ if err_msg:
     st.stop()
 
 machine_tabs = get_machine_list(sheets_data)
-df_tasting = sheet_to_df(sheets_data, "테이스팅_피드백")
+df_tasting = load_all_tasting_df(sheets_data)
 df_notes = sheet_to_df(sheets_data, "로스터_조정노트")
 df_presets = sheet_to_df(sheets_data, "프로밧_화력프리셋")
 

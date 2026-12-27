@@ -297,10 +297,10 @@ def render_admin_tab(
         work_df.insert(0, "삭제 선택", False)
 
         preferred = [
-            "삭제 선택", "기록시각", "로스팅날짜", "원두", "머신", "추출방식", "작성자", "평균점수", "아쉬운점"
+            "삭제 선택", "기록시각", "지점", "로스팅날짜", "원두", "머신", "추출방식", "작성자", "평균점수", "아쉬운점"
         ]
         show_cols = [c for c in preferred if c in work_df.columns]
-        extra_cols = [c for c in work_df.columns if c not in show_cols and c != "_row_num"]
+        extra_cols = [c for c in work_df.columns if c not in show_cols and c not in ("_row_num", "_sheet_name")]
         editor_df = work_df[show_cols + extra_cols]
 
         edited_df = st.data_editor(
@@ -327,9 +327,9 @@ def render_admin_tab(
                     web_app_url,
                     work_df,
                     selected_idx,
-                    lambda rnum, _: {
+                    lambda rnum, row_obj: {
                         "action": "delete_row",
-                        "sheet_name": "테이스팅_피드백",
+                        "sheet_name": str(row_obj.get("_sheet_name") or "테이스팅_피드백"),
                         "row_num": rnum,
                     },
                 )
