@@ -489,8 +489,15 @@ def _render_review_card_html(row: pd.Series) -> str:
     if machine:
         badges += f'<span class="meta-badge">{html.escape(machine)}</span>'
 
+    written_at = html.escape(_clean_text(row.get("기록시각")))
     degas_text = f"디개싱 {html.escape(degas)}일차" if degas else "디개싱 -"
-    meta_line = f"로스팅 {roast_date} · {degas_text} · 작성자 {author}"
+    meta_parts = []
+    if written_at:
+        meta_parts.append(f"작성 {written_at}")
+    meta_parts.append(f"로스팅 {roast_date}")
+    meta_parts.append(degas_text)
+    meta_parts.append(f"작성자 {author}")
+    meta_line = " · ".join(meta_parts)
 
     raw_good = _clean_text(row.get("좋은점"))
     recipe_info, clean_good = _extract_recipe_block(raw_good)
@@ -549,23 +556,17 @@ def _render_review_card_html(row: pd.Series) -> str:
     ]
     fb_html = f'<div class="fb-block">{"".join(fb_items)}</div>' if fb_items else ""
 
-    return f"""
-    <div class="lab-card">
-      <div class="lab-card-header">
-        <div>
-          <div class="bean-title">{bean} {badges}</div>
-          <div class="meta-sub">{meta_line}</div>
-        </div>
-        <div class="score-box">
-          {score_html}
-        </div>
-      </div>
-      {recipe_html}
-      {bars_html}
-      {tags_html}
-      {fb_html}
-    </div>
-    """
+    body_parts = "".join(p for p in (recipe_html, bars_html, tags_html, fb_html) if p)
+    return (
+        '<div class="lab-card">'
+        '<div class="lab-card-header">'
+        f'<div><div class="bean-title">{bean} {badges}</div>'
+        f'<div class="meta-sub">{meta_line}</div></div>'
+        f'<div class="score-box">{score_html}</div>'
+        '</div>'
+        f'{body_parts}'
+        '</div>'
+    )
 
 
 def _step_value(state_key: str, delta: float, min_val: float, max_val: float, is_int: bool = False):
@@ -1050,6 +1051,34 @@ def render_tasting_review_tab(tasting_df, roast_df=None, *args, **kwargs):
     df = tasting_df.rename(columns=col_map).copy()
 
     # 리뷰 필터도 태블릿 키보드가 뜨지 않도록 터치 버튼(st.pills)으로 구성
+    base_branches = ["한경점", "대정점", "삼성점"]
+    extra_branches = (
+        [
+            b for b in sorted(df["지점"].dropna().astype(str).map(str.strip).unique().tolist())
+            if b and b not in base_branches
+        ]
+        if "지점" in df.columns
+        else []
+    )
+    branches = ["전체"] + base_branches + extra_branches
+
+    c_b1, c_b2 = st.columns(2)
+    with c_b1:
+        sel_branch = (
+            st.pills("지점 필터", branches, default="전체", key="review_branch_pills")
+            or "전체"
+        )
+    with c_b2:
+        methods = (
+            ["전체"] + sorted(df["추출방식"].dropna().astype(str).unique().tolist())
+            if "추출방식" in df.columns
+            else ["전체"]
+        )
+        sel_method = (
+            st.pills("추출 방식", methods, default="전체", key="review_method_pills")
+            or "전체"
+        )
+
     beans = (
         ["전체"] + _sort_korean_first(df["원두"].dropna().astype(str).unique().tolist())
         if "원두" in df.columns
@@ -1060,29 +1089,19 @@ def render_tasting_review_tab(tasting_df, roast_df=None, *args, **kwargs):
         or "전체"
     )
 
-    c_f1, c_f2 = st.columns(2)
-    with c_f1:
-        methods = (
-            ["전체"] + sorted(df["추출방식"].dropna().astype(str).unique().tolist())
-            if "추출방식" in df.columns
-            else ["전체"]
-        )
-        sel_method = (
-            st.pills("추출 방식", methods, default="전체", key="review_method_pills")
-            or "전체"
-        )
-    with c_f2:
-        authors = (
-            ["전체"] + sorted(df["작성자"].dropna().astype(str).unique().tolist())
-            if "작성자" in df.columns
-            else ["전체"]
-        )
-        sel_author = (
-            st.pills("작성자", authors, default="전체", key="review_author_pills")
-            or "전체"
-        )
+    authors = (
+        ["전체"] + sorted(df["작성자"].dropna().astype(str).unique().tolist())
+        if "작성자" in df.columns
+        else ["전체"]
+    )
+    sel_author = (
+        st.pills("작성자", authors, default="전체", key="review_author_pills")
+        or "전체"
+    )
 
     filtered = df.copy()
+    if sel_branch != "전체" and "지점" in filtered.columns:
+        filtered = filtered[filtered["지점"].astype(str).str.strip() == sel_branch]
     if sel_bean != "전체" and "원두" in filtered.columns:
         filtered = filtered[filtered["원두"].astype(str) == sel_bean]
     if sel_method != "전체" and "추출방식" in filtered.columns:
@@ -1094,9 +1113,12 @@ def render_tasting_review_tab(tasting_df, roast_df=None, *args, **kwargs):
         st.info("선택한 필터 조건에 맞는 리뷰가 없습니다.")
         return
 
-    sort_cols = [c for c in ("원두", "작성자") if c in filtered.columns]
-    if sort_cols:
-        filtered = filtered.sort_values(by=sort_cols, kind="stable")
+    if "기록시각" in filtered.columns:
+        filtered = filtered.sort_values(by="기록시각", ascending=False, kind="stable")
+    else:
+        sort_cols = [c for c in ("원두", "작성자") if c in filtered.columns]
+        if sort_cols:
+            filtered = filtered.sort_values(by=sort_cols, kind="stable")
 
     total_cnt = len(filtered)
     avg_series = (
